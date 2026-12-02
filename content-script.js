@@ -435,8 +435,15 @@ function getTitleFromPage() {
     if (text) return text;
   }
 
+  // КАИСА-Архив (модальный просмотрщик поверх списка документов, например Брянский архив):
+  // берём заголовок открытого дела из его карточки, а не общий <h1> сайта.
+  if (isKaisaPage()) {
+    const kaisaTitle = getKaisaDocTitle();
+    if (kaisaTitle) return kaisaTitle;
+  }
+
   // Стандартные варианты
-  const h = document.querySelector('h1.title') || document.querySelector('h1');
+  const h = document.querySelector('h1.title') || document.querySelector('h1.page-title') || document.querySelector('h1');
   if (h?.textContent?.trim()) return h.textContent.trim();
   const misc = document.querySelector('.page-title, .document-title, .file-title');
   if (misc?.textContent?.trim()) return misc.textContent.trim();
@@ -449,8 +456,13 @@ function getTitleFromPage() {
 function collectPageMeta() {
   const lines = [];
 
+  if (isKaisaPage()) {
+    const kaisaLines = getKaisaTileMetaLines();
+    if (kaisaLines.length) lines.push(...kaisaLines);
+  }
+
   const well = document.querySelector('.well');
-  if (well) {
+  if (!lines.length && well) {
     const h1 = well.querySelector('h1');
     if (h1?.textContent?.trim()) lines.push(h1.textContent.trim());
     well.querySelectorAll('p').forEach(p => {
@@ -478,6 +490,29 @@ function collectPageMeta() {
 
 function collectStructuredMeta() {
   const result = {};
+
+  if (isKaisaPage()) {
+    const kaisaTitle = getKaisaDocTitle();
+    if (kaisaTitle) {
+      result['Название'] = kaisaTitle;
+      const fMatch = kaisaTitle.match(/(?:^|\s)Ф\.?\s*([^\s.,;]+?)(?=\.\s*(?:Оп|Д)\b|[.,;]\s|$)/i);
+      const oMatch = kaisaTitle.match(/(?:^|\s)Оп\.?\s*([^\s.,;]+?)(?=\.\s*Д\b|[.,;]\s|$)/i);
+      const dMatch = kaisaTitle.match(/(?:^|\s)Д\.?\s*([^\s.,;]+?)(?=[.,;]\s|$)/i);
+      if (fMatch) result['Фонд']  = fMatch[1];
+      if (oMatch) result['Опись'] = oMatch[1];
+      if (dMatch) result['Дело']  = dMatch[1];
+    }
+    const total = getKaisaTotalPages();
+    if (total) result['Страниц'] = String(total);
+    for (const line of getKaisaTileMetaLines()) {
+      if (line === kaisaTitle) continue;
+      const colonIdx = line.indexOf(':');
+      if (colonIdx > 0 && colonIdx < 45) {
+        result[line.slice(0, colonIdx).trim()] = line.slice(colonIdx + 1).trim();
+      }
+    }
+    if (Object.keys(result).length >= 2) return result;
+  }
 
   const well = document.querySelector('.well');
   if (well) {
@@ -607,6 +642,8 @@ function getViewerTotalPagesHint() {
 function detectCurrentPage() {
   const siteAdapter = RAD_SITE_ADAPTERS.find(ad => ad.matches());
   if (siteAdapter) return siteAdapter.currentPage();
+
+  if (isKaisaPage()) return getKaisaCurrentPage();
 
   // Просмотрщик с номером страницы в хеше / поле «N из M».
   const viewerPage = detectYarViewerPage();
@@ -1051,11 +1088,81 @@ function dataUrlToBytes(dataUrl) {
 
 // ── КАИСА-Архив ────────────────────────────────────────────────────────────────
 
+let _lastKaisaTileTitle = '';
+let _lastKaisaTileMeta  = [];
+
+document.addEventListener('click', (ev) => {
+  const tile = ev.target?.closest?.('.inv-item, .inv-col, .doc-tile');
+  if (!tile) return;
+  const titleEl = tile.querySelector('.title-link, .inv-title');
+  if (titleEl) {
+    const t = titleEl.textContent.replace(/^[•·\s]+/, '').replace(/\s+/g, ' ').trim();
+    if (t) _lastKaisaTileTitle = t;
+  }
+  const meta = [];
+  tile.querySelectorAll('.inv-text em, .inv-text p').forEach(el => {
+    const line = el.textContent.replace(/\s+/g, ' ').trim();
+    if (line) meta.push(line);
+  });
+  _lastKaisaTileMeta = meta;
+}, true);
+
+function getActiveKaisaViewer() {
+  return document.querySelector('.viewer-container.viewer-in:not(.viewer-hide)') ||
+         document.querySelector('.viewer-container:not(.viewer-hide)') ||
+         null;
+}
+
+function extractKaisaImgUrl(img) {
+  if (!img) return '';
+  for (const attr of ['data-original-url', 'data-original', 'data-src', 'src']) {
+    const val = (img.getAttribute(attr) || '').trim();
+    if (val && !val.startsWith('data:') && val.includes('imageViewer') && !val.includes('checkRequiredCaptcha')) {
+      return val;
+    }
+  }
+  return '';
+}
+
+function collectOrderedKaisaUrls(elements) {
+  const indexed = [];
+  let hasIndex = false;
+
+  elements.forEach((el, domPos) => {
+    const img = el.tagName === 'IMG' ? el : el.querySelector('img');
+    const url = extractKaisaImgUrl(img);
+    if (!url) return;
+    const rawIdx = el.getAttribute('data-index') ?? img?.getAttribute('data-index');
+    const idx = rawIdx !== null && rawIdx !== '' ? parseInt(rawIdx, 10) : NaN;
+    if (Number.isFinite(idx)) hasIndex = true;
+    indexed.push({ url, idx: Number.isFinite(idx) ? idx : domPos, domPos });
+  });
+
+  if (hasIndex) {
+    indexed.sort((a, b) => (a.idx - b.idx) || (a.domPos - b.domPos));
+  }
+
+  const seen   = new Set();
+  const result = [];
+  for (const { url } of indexed) {
+    if (!seen.has(url)) {
+      seen.add(url);
+      result.push(url);
+    }
+  }
+  return result;
+}
+
 function isKaisaPage() {
-  return !!(
-    document.querySelector('img[src*="/imageViewer/image"]') ||
-    document.querySelector('.viewer-canvas')
-  );
+  if (getActiveKaisaViewer()) return true;
+  if (document.querySelector(
+    'img[src*="/imageViewer/image"], img[src*="/imageViewer/img"], ' +
+    'img[data-src*="/imageViewer/image"], img[data-src*="/imageViewer/img"], ' +
+    'img[data-original*="imageViewer"], img[data-original-url*="imageViewer"]'
+  )) {
+    return true;
+  }
+  return getKaisaScriptImageUrls().length > 0;
 }
 
 // ImageViewer (AltSoft) кладёт в DOM только текущую страницу, а URL всех страниц
@@ -1078,51 +1185,189 @@ function getKaisaScriptImageUrls() {
 }
 
 function getKaisaImageUrls() {
+  // 1. Встроенный скрипт классического AltSoft ImageViewer (/private/imageViewer/show)
   const fromScript = getKaisaScriptImageUrls();
   if (fromScript.length) return fromScript;
 
-  const seen = new Set();
-  const result = [];
-
-  for (const img of document.querySelectorAll('[class*="viewer-list"] img, .viewer-list img')) {
-    const src = img.getAttribute('data-original') || img.getAttribute('src') || '';
-    if (src && src.includes('imageViewer') && !seen.has(src)) {
-      seen.add(src);
-      result.push(src);
-    }
+  // 2. Активный ViewerJS (.viewer-list > li > img с data-original-url / data-original / data-src / src).
+  //    В новых Nuxt-порталах Альт-Софт (например, el.archive-bryansk.ru) openViewer передаёт
+  //    navbar: false и лениво подгружает src только для ±2 соседних страниц, но сам ViewerJS
+  //    сразу создаёт все <li data-index="0..N-1"><img data-original-url="..."></li>.
+  const viewer = getActiveKaisaViewer();
+  if (viewer) {
+    const viewerItems = viewer.querySelectorAll('.viewer-list > li, [class*="viewer-list"] > li');
+    const fromViewerList = collectOrderedKaisaUrls(
+      viewerItems.length ? [...viewerItems] : [...viewer.querySelectorAll('.viewer-list img, [class*="viewer-list"] img')]
+    );
+    if (fromViewerList.length) return fromViewerList;
   }
 
-  if (!result.length) {
-    for (const img of document.querySelectorAll('img[src*="imageViewer/image"]')) {
-      const src = img.getAttribute('src') || '';
-      if (src && !seen.has(src)) {
-        seen.add(src);
-        result.push(src);
-      }
+  // 3. Любой список ViewerJS в документе
+  const anyItems = document.querySelectorAll('.viewer-list > li, [class*="viewer-list"] > li');
+  const fromAnyList = collectOrderedKaisaUrls(
+    anyItems.length ? [...anyItems] : [...document.querySelectorAll('[class*="viewer-list"] img, .viewer-list img')]
+  );
+  if (fromAnyList.length) return fromAnyList;
+
+  // 4. Скрытый контейнер исходных <img> с ленивой подгрузкой через data-src + data-index
+  //    (DocTile.openViewer кладёт в скрытый <div> все страницы с src=BLANK_GIF и реальным data-src).
+  //    Исключаем .viewer-canvas img, чтобы активный лист не нарушал порядок 1..N.
+  const lazyImgs = [...document.querySelectorAll(
+    'img[data-src*="imageViewer"], img[data-original-url*="imageViewer"], img[data-original*="imageViewer"]'
+  )].filter(img => !img.closest('.viewer-canvas'));
+  const fromLazy = collectOrderedKaisaUrls(lazyImgs);
+  if (fromLazy.length) return fromLazy;
+
+  // 5. Запасной путь: уже загруженные <img src="...imageViewer...">
+  const loadedImgs = [
+    ...[...document.querySelectorAll('img[src*="imageViewer/image"], img[src*="imageViewer/img"]')]
+      .filter(img => !img.closest('.viewer-canvas')),
+    ...document.querySelectorAll('.viewer-canvas img[src*="imageViewer"]')
+  ];
+  return collectOrderedKaisaUrls(loadedImgs);
+}
+
+// В КАИСА-Архив (Альт-Софт) параметр ?url=... представляет собой Base64 от побайтового
+// XOR 0xFF строки вида "filename=...&object=421841831&attr=3596&serial=1...".
+// Это позволяет точно узнать objectId открытого в модальном окне дела даже на страницах-списках
+// (/private/documents?page=5), где URL адресной строки не содержит ID документа.
+function decodeKaisaUrlObjectId(rawUrl) {
+  if (!rawUrl) return null;
+  try {
+    const rawMatch = rawUrl.match(/[?&]url=([^&#]+)/);
+    if (!rawMatch) return null;
+    let token = decodeURIComponent(rawMatch[1]).replace(/\s/g, '+').replace(/-/g, '+').replace(/_/g, '/');
+    while (token.length % 4) token += '=';
+    const bin = atob(token);
+    let decoded = '';
+    for (let i = 0; i < bin.length; i++) {
+      decoded += String.fromCharCode(bin.charCodeAt(i) ^ 0xFF);
+    }
+    const idMatch = decoded.match(/(?:^|[?&])(?:object|objectId)=(\d+)/i);
+    return idMatch ? idMatch[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+function shortStableHash(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+function findKaisaTileByDocId(docId) {
+  if (!docId || !/^\d+$/.test(String(docId))) return null;
+  const re = new RegExp(`(?:[?&](?:field_document|objectId|id|documentId)=|/documents/?)${docId}(?:[&#]|$)`);
+  for (const a of document.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href') || '';
+    if (re.test(href)) {
+      const tile = a.closest('.inv-item, .inv-col, .doc-tile, tr, li');
+      if (tile) return tile;
     }
   }
+  return null;
+}
 
-  return result;
+function getKaisaDocTitle() {
+  const docId = getKaisaDocId();
+  const tile  = findKaisaTileByDocId(docId);
+  if (tile) {
+    const titleEl = tile.querySelector('.title-link, .inv-title');
+    const t = titleEl?.textContent?.replace(/^[•·\s]+/, '').replace(/\s+/g, ' ').trim();
+    if (t) return t;
+  }
+  if (_lastKaisaTileTitle) return _lastKaisaTileTitle;
+  return null;
+}
+
+function getKaisaTileMetaLines() {
+  const lines = [];
+  const docId = getKaisaDocId();
+  const tile  = findKaisaTileByDocId(docId);
+  if (tile) {
+    const titleEl = tile.querySelector('.title-link, .inv-title');
+    const t = titleEl?.textContent?.replace(/^[•·\s]+/, '').replace(/\s+/g, ' ').trim();
+    if (t) lines.push(t);
+    tile.querySelectorAll('.inv-text em, .inv-text p').forEach(el => {
+      const line = el.textContent.replace(/\s+/g, ' ').trim();
+      if (line) lines.push(line);
+    });
+    return lines;
+  }
+  if (_lastKaisaTileTitle) lines.push(_lastKaisaTileTitle);
+  if (_lastKaisaTileMeta.length) lines.push(..._lastKaisaTileMeta);
+  return lines;
 }
 
 function getKaisaTotalPages() {
-  const title = document.querySelector('.viewer-title, [id*="viewerTitle"]');
+  const urls = getKaisaImageUrls();
+  if (urls.length) return urls.length;
+
+  const root = getActiveKaisaViewer() || document;
+  const pageLabel = root.querySelector('.viewer-page-label');
+  if (pageLabel) {
+    const m = (pageLabel.textContent || '').match(/\/\s*(\d+)/);
+    if (m) return parseInt(m[1], 10);
+  }
+  const pageInput = document.getElementById('viewer-page-input');
+  if (pageInput) {
+    const max = parseInt(pageInput.getAttribute('max'), 10);
+    if (max > 0) return max;
+  }
+  const title = root.querySelector('.viewer-title, [id*="viewerTitle"]');
   if (title) {
     const m = (title.textContent || '').match(/(\d+)\s+из\s+(\d+)/);
     if (m) return parseInt(m[2], 10);
   }
-  const urls = getKaisaImageUrls();
-  return urls.length || null;
+  return null;
 }
 
 function getKaisaCurrentPage() {
-  const title = document.querySelector('.viewer-title, [id*="viewerTitle"]');
+  const viewer = getActiveKaisaViewer();
+  const root   = viewer || document;
+
+  // 1. Активный элемент списка ViewerJS (<li class="viewer-active" data-index="...">) —
+  //    обновляется синхронно при любой навигации (кнопки, ввод номера, клавиши-стрелки)
+  //    и не сбивается, если .viewer-title заменён текстом заметки к листу (image-note).
+  const activeLi = root.querySelector(
+    '.viewer-list > li.viewer-active[data-index], ' +
+    '.viewer-list > li[aria-selected="true"][data-index], ' +
+    '[class*="viewer-list"] > li.viewer-active[data-index]'
+  );
+  if (activeLi) {
+    const idx = parseInt(activeLi.getAttribute('data-index'), 10);
+    if (Number.isFinite(idx) && idx >= 0) return idx + 1;
+  }
+
+  // 2. Текущее изображение в .viewer-canvas
+  const canvasImg = root.querySelector('.viewer-canvas img');
+  const canvasUrl = extractKaisaImgUrl(canvasImg);
+  if (canvasUrl) {
+    const urls = getKaisaImageUrls();
+    const norm = u => { try { const p = new URL(u, location.origin); return p.pathname + p.search; } catch { return u; } };
+    const target = norm(canvasUrl);
+    const pos = urls.findIndex(u => norm(u) === target);
+    if (pos >= 0) return pos + 1;
+  }
+
+  // 3. Заголовок «Страница N из M»
+  const title = root.querySelector('.viewer-title, [id*="viewerTitle"]') ||
+                document.querySelector('.viewer-title, [id*="viewerTitle"]');
   if (title) {
     const m = (title.textContent || '').match(/(\d+)\s+из\s+(\d+)/);
     if (m) return parseInt(m[1], 10);
   }
-  const tf = parseInt(document.getElementById('tfPage')?.value, 10);
-  if (tf > 0) return tf;
+
+  // 4. Поле ввода страницы (#viewer-page-input в Nuxt КАИСА, #tfPage в классической КАИСА)
+  for (const id of ['viewer-page-input', 'tfPage']) {
+    const tf = parseInt(document.getElementById(id)?.value, 10);
+    if (tf > 0) return tf;
+  }
+
   return 1;
 }
 
@@ -1130,8 +1375,17 @@ function getKaisaDocId() {
   const m = location.pathname.match(/\/(?:documents|document|unit|delo|imageViewer\/show)\/(\d+)/i) ||
             location.search.match(/[?&](?:objectId|id|documentId)=(\d+)/i);
   if (m) return m[1];
+
+  const urls = getKaisaImageUrls();
+  if (urls.length) {
+    const decodedId = decodeKaisaUrlObjectId(urls[0]);
+    if (decodedId) return decodedId;
+  }
+
   const parts = location.pathname.split('/').filter(Boolean).reverse();
   for (const p of parts) { if (/^\d+$/.test(p)) return p; }
+
+  if (urls.length) return 'doc_' + shortStableHash(urls[0]);
   return 'doc_' + Date.now();
 }
 
@@ -1143,21 +1397,82 @@ const KAISA_CAPTCHA_ERROR = 'kaisa-captcha';
 
 // После лимита просмотров ImageViewer отдаёт вместо сканов заглушку, пока не введена капча.
 async function isKaisaCaptchaRequired(absUrl) {
-  if (!/\/image\?url=/.test(absUrl)) return false;
+  if (!/\/(?:image|img)\?url=/.test(absUrl)) return false;
   try {
-    const res = await fetch(absUrl.replace(/\/image\?url=.*$/, '/checkRequiredCaptcha'));
+    const res = await fetch(absUrl.replace(/\/(?:image|img)\?url=.*$/, '/checkRequiredCaptcha'), {
+      credentials: 'include'
+    });
     return (await res.text()).trim() === 'true';
   } catch { return false; }
+}
+
+function isRasterImageBytes(bytes) {
+  if (!bytes || bytes.length < 12) return false;
+  if (bytes[0] === 0xFF && bytes[1] === 0xD8) return true; // JPEG
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) return true; // PNG
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return true; // GIF
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return true; // WebP
+  return false;
+}
+
+async function kaisaBytesToJpeg(bytes, contentType) {
+  if (bytes[0] === 0xFF && bytes[1] === 0xD8) return bytes;
+  const bmp = await createImageBitmap(new Blob([bytes], { type: contentType || 'image/png' }));
+  const cv  = document.createElement('canvas');
+  cv.width  = bmp.width;
+  cv.height = bmp.height;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(bmp, 0, 0);
+  if (bmp.close) bmp.close();
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+  if (!blob) return null;
+  return new Uint8Array(await blob.arrayBuffer());
 }
 
 // JPEG-байты страницы или null. Бросает KAISA_CAPTCHA_ERROR: дальше все страницы
 // будут заглушками, продолжать бессмысленно.
 async function fetchKaisaPageBytes(absUrl) {
-  const res = await fetch(absUrl);
-  const bytes = res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-  if (bytes && bytes[0] === 0xFF && bytes[1] === 0xD8) return bytes;
-  if (await isKaisaCaptchaRequired(absUrl)) throw new Error(KAISA_CAPTCHA_ERROR);
-  log(`КАИСА: не JPEG (HTTP ${res.status}) — ${absUrl}`);
+  for (let attempt = 0; attempt <= RETRY_ATTEMPTS; attempt++) {
+    if (isStopped) throw new Error('stopped');
+    let res = null;
+    try {
+      res = await fetch(absUrl, { credentials: 'include' });
+    } catch (e) {
+      log(`КАИСА: ошибка сети (попытка ${attempt + 1}) — ${absUrl}`, e);
+      if (attempt < RETRY_ATTEMPTS) {
+        await sleep(RETRY_DELAY_MS * (attempt + 1));
+        continue;
+      }
+      return null;
+    }
+
+    const bytes = res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+    if (bytes && bytes[0] === 0xFF && bytes[1] === 0xD8) return bytes;
+    if (await isKaisaCaptchaRequired(absUrl)) throw new Error(KAISA_CAPTCHA_ERROR);
+
+    if (bytes && isRasterImageBytes(bytes) && !looksLikeHtmlBytes(bytes)) {
+      try {
+        const jpegBytes = await kaisaBytesToJpeg(bytes, (res.headers.get('content-type') || '').split(';')[0]);
+        if (jpegBytes) return jpegBytes;
+      } catch (e) {
+        log('КАИСА: ошибка перекодирования в JPEG:', e);
+      }
+    }
+
+    if (res.status === 429 || res.status >= 500) {
+      throttle.onRateLimit(res.status);
+      if (attempt < RETRY_ATTEMPTS) {
+        await sleep(Math.max(throttle.delay, RETRY_DELAY_MS * (attempt + 1)));
+        continue;
+      }
+    }
+
+    log(`КАИСА: не JPEG (HTTP ${res.status}) — ${absUrl}`);
+    return null;
+  }
   return null;
 }
 
@@ -1172,6 +1487,20 @@ function bytesToDataUrl(bytes, type) {
     r.onerror = () => reject(r.error);
     r.readAsDataURL(new Blob([bytes], { type }));
   });
+}
+
+async function downloadKaisaJpegBytes(bytes, filename) {
+  // Лимит длины data:-URL в chrome.downloads ~2 МБ (~1.5 МБ исходных байт):
+  // крупные сканы передаём через blob:-URL и освобождаем его после сохранения.
+  if (bytes.byteLength > 1_300_000) {
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+    try {
+      return await downloadWithSemaphore(blobUrl, filename);
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+    }
+  }
+  return downloadWithSemaphore(await bytesToDataUrl(bytes, 'image/jpeg'), filename);
 }
 
 // ── Скачать весь документ — КАИСА ────────────────────────────────────────────
@@ -1203,7 +1532,13 @@ async function downloadAllKaisa(overrideFrom = null, overrideTo = null) {
     const from  = Math.max(1, overrideFrom ?? 1) - 1;
     const to    = Math.min(totalPages, overrideTo ?? totalPages) - 1;
     const total = to - from + 1;
-    const padWidth = String(totalPages).length || 3;
+
+    if (total < 1) {
+      sendDone(`КАИСА: в заданном диапазоне нет страниц (в документе ${totalPages})`);
+      return;
+    }
+
+    const padWidth = Math.max(3, String(totalPages).length);
     const failedPages = [];
     let captchaAt = null;
 
@@ -1226,9 +1561,10 @@ async function downloadAllKaisa(overrideFrom = null, overrideTo = null) {
       let success = false;
       try {
         const bytes = await fetchKaisaPageBytes(kaisaAbsUrl(imgUrls[i]));
-        if (bytes) success = await downloadWithSemaphore(await bytesToDataUrl(bytes, 'image/jpeg'), filename);
+        if (bytes) success = await downloadKaisaJpegBytes(bytes, filename);
       } catch (e) {
         if (e.message === KAISA_CAPTCHA_ERROR) { captchaAt = pageNum; break; }
+        if (e.message === 'stopped') throw e;
         log('КАИСА error p' + pageNum, e);
       }
       if (!success) {
@@ -1238,15 +1574,26 @@ async function downloadAllKaisa(overrideFrom = null, overrideTo = null) {
         throttle.onSuccess();
       }
 
+      if (pageNum % 10 === 0) {
+        saveResumeState(docId, { lastPage: pageNum, totalPages, folderName, fromPage: from + 1 });
+      }
+
       await sleep(throttle.delay);
     }
 
     if (cfg.createFolders && failedPages.length > 0) downloadErrorLog(folderName, failedPages);
 
     const failedNote = failedPages.length ? ` (пропущено: ${failedPages.length})` : '';
-    const saved = (captchaAt ? captchaAt - 1 - from : total) - failedPages.length;
-    if (captchaAt) sendDone(kaisaCaptchaMessage(`запустите снова со стр. ${captchaAt}`), { failedCount: failedPages.length });
-    else sendDone(`Готово: ${saved} стр.${failedNote}`, { failedCount: failedPages.length });
+    const saved = Math.max(0, (captchaAt ? captchaAt - 1 - from : total) - failedPages.length);
+    if (captchaAt) {
+      if (captchaAt - 1 >= from + 1) {
+        saveResumeState(docId, { lastPage: captchaAt - 1, totalPages, folderName, fromPage: from + 1 });
+      }
+      sendDone(kaisaCaptchaMessage(`запустите снова со стр. ${captchaAt}`), { failedCount: failedPages.length });
+    } else {
+      clearResumeState(docId);
+      sendDone(`Готово: ${saved} стр.${failedNote}`, { failedCount: failedPages.length });
+    }
 
     if (saved > 0) saveHistory({ unit: docId, title: titleRaw || `Документ ${docId}`,
       pages: saved, timestamp: Date.now(), url: location.href, format: 'jpg' });
@@ -1286,6 +1633,11 @@ async function generatePDFKaisa(overrideFrom = null, overrideTo = null) {
     const to    = Math.min(imgUrls.length, overrideTo ?? imgUrls.length) - 1;
     const total = to - from + 1;
 
+    if (total < 1) {
+      sendDone(`PDF: в заданном диапазоне нет страниц (в документе ${imgUrls.length})`);
+      return;
+    }
+
     if (total > PDF_PAGE_HARD_LIMIT) {
       sendDone(`PDF: слишком много страниц (${total}). Максимум ${PDF_PAGE_HARD_LIMIT}.`);
       return;
@@ -1310,11 +1662,12 @@ async function generatePDFKaisa(overrideFrom = null, overrideTo = null) {
           } else { throttle.onRateLimit(0); failedNums.add(pageNum); }
         } catch (e) {
           if (e.message === KAISA_CAPTCHA_ERROR) {
-            // Кэш не чистим (_pdfCacheUnit не выставлен): повторная сборка возьмёт готовые страницы из него
+            // Кэш не чистим (_pdfCacheUnit не выставлен): повторная сборка возьмутся из него
             sendDone(kaisaCaptchaMessage('соберите PDF снова — готовые страницы возьмутся из кэша'));
             pdfSession.abort();
             return;
           }
+          if (e.message === 'stopped') throw e;
           log('PDF/КАИСА error p' + pageNum, e); failedNums.add(pageNum);
         }
       }
@@ -1366,7 +1719,8 @@ function getAdapterInfo() {
   }
   if (isKaisaPage()) {
     const unitId = getKaisaDocId();
-    return { type: 'kaisa', unitId };
+    const total  = getKaisaTotalPages();
+    return { type: 'kaisa', unitId, total };
   }
   if (isCgamosSpaPage()) {
     const unitId = getCgamosDocId();
@@ -1868,12 +2222,25 @@ async function probeUrl(url) {
 
 // ── Вспомогательный финализатор ───────────────────────────────────────────────
 
+let _lastIconActive = null;
+let _iconSyncTimer  = null;
+
+function syncArchiveIcon() {
+  if (isRunning) return;
+  const active = !!getAdapterInfo();
+  if (active !== _lastIconActive) {
+    _lastIconActive = active;
+    setIcon(active ? 'active' : 'inactive');
+  }
+}
+
 function _cleanupAfterDownload() {
   isRunning = false; isPaused = false; isStopped = false;
   dlSemaphore.drain();
   downloadResolvers.forEach(fn => fn(false));
   downloadResolvers.clear();
-  setIcon('inactive');
+  _lastIconActive = null;
+  syncArchiveIcon();
 }
 
 // ── Генерация PDF ─────────────────────────────────────────────────────────────
@@ -2896,11 +3263,12 @@ async function downloadCurrent() {
     const curPage  = getKaisaCurrentPage();
     const img      = imgUrls[curPage - 1] || imgUrls[0];
     if (!img) { sendStatus('КАИСА: изображение не найдено'); return; }
+    const padWidth = Math.max(3, String(imgUrls.length).length);
     const titleRaw = getTitleFromPage();
     const folder   = `${sanitizeForFilename(titleRaw)}_${adapter.unitId}`;
     const filename = cfg.createFolders
-      ? `${folder}/${pad(curPage, 3)}.jpg`
-      : `kaisa_${adapter.unitId}_p${pad(curPage, 3)}.jpg`;
+      ? `${folder}/${pad(curPage, padWidth)}.jpg`
+      : `kaisa_${adapter.unitId}_p${pad(curPage, padWidth)}.jpg`;
     chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: kaisaAbsUrl(img), filename });
     sendStatus(`КАИСА: скачана стр. ${curPage}`);
 
@@ -2928,7 +3296,7 @@ async function downloadCurrent() {
     sendStatus(`Скачана стр. ${p}`);
   }
 
-  setTimeout(() => setIcon('inactive'), 1200);
+  setTimeout(() => { _lastIconActive = null; syncArchiveIcon(); }, 1200);
 }
 
 // ── Обработчик сообщений от popup / background ────────────────────────────────
@@ -3014,8 +3382,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (raw) previewUrl = kaisaAbsUrl(raw);
       }
 
+      const docTotal = adapter?.total ||
+        (adapter?.type === 'yar' ? getViewerTotalPagesHint() : null) ||
+        null;
+
       const respond = rs => sendResponse({
         isRunning, isPaused, currentPage: curPage,
+        totalPages: docTotal,
         isArchivePage: !!adapter, unit,
         title:      getTitleFromPage(),
         previewUrl,
@@ -3057,13 +3430,33 @@ ensureSettings().then(async () => {
           probeVrrDirectPrefix(adapter.unitId, offsets[0]).catch(() => {});
         }
       }
+      _lastIconActive = true;
       setIcon('active');
     } else {
+      _lastIconActive = false;
       setIcon('inactive');
     }
   } catch (e) {
-    log('init error:', e); setIcon('inactive');
+    log('init error:', e);
+    _lastIconActive = false;
+    setIcon('inactive');
   }
+
+  // На SPA-сайтах (например, Nuxt-портал Брянского архива, где просмотрщик открывается
+  // в модальном окне без перезагрузки вкладки) отслеживаем открытие/закрытие документа.
+  const scheduleIconSync = () => {
+    if (_iconSyncTimer || isRunning) return;
+    _iconSyncTimer = setTimeout(() => {
+      _iconSyncTimer = null;
+      syncArchiveIcon();
+    }, 300);
+  };
+
+  if (document.body) {
+    new MutationObserver(scheduleIconSync).observe(document.body, { childList: true, subtree: true });
+  }
+  window.addEventListener('popstate', scheduleIconSync);
+  window.addEventListener('hashchange', scheduleIconSync);
 });
 
 log('content-script loaded — Regional Archive Downloader v3.1.0');

@@ -71,7 +71,6 @@
 | Государственный архив Тверской области | [archives.tverreg.ru](https://archives.tverreg.ru) | нет данных |
 | Архив Югры — Ханты-Мансийского автономного округа | [archivesugra.ru](https://archivesugra.ru) | работает |
 | Государственный архив Архангельской области | [archives.dvinaland.ru](https://archives.dvinaland.ru) | нет данных |
-| Государственный архив Брянской области | [el.archive-bryansk.ru](https://el.archive-bryansk.ru) | нет данных |
 | Государственный архив Ивановской области | [af.ivarh.ru](https://af.ivarh.ru) | нет данных |
 | Государственный архив Калужской области | [archive.admoblkaluga.ru](https://archive.admoblkaluga.ru) | нет данных |
 | Архив Ленинградской области | [archiveslo.ru](https://archiveslo.ru) | нет данных |
@@ -84,6 +83,7 @@
 
 | Архив | Ссылка | Статус |
 |-------|--------|:---:|
+| Государственный архив Брянской области | [el.archive-bryansk.ru](https://el.archive-bryansk.ru) | работает |
 | Государственный архив Тульской области | [gato.tularegion.ru](https://gato.tularegion.ru) | нет данных |
 | Архивы Московской области | [arch.mosreg.ru](http://arch.mosreg.ru) | нет данных |
 | Государственный архив Владимирской области | [vladimir.kaisa.ru](https://vladimir.kaisa.ru) | нет данных |

@@ -82,8 +82,9 @@ let isPaused      = false;
 let isArchivePage = false;
 let isPDFMode     = false;
 
-let rangeMax    = 1500;
-const RANGE_MIN = 1;
+let rangeMax      = 1500;
+let knownDocTotal = null;
+const RANGE_MIN   = 1;
 
 let fromPage = 1;
 let toPage   = null;
@@ -325,8 +326,10 @@ function loadRangePref(unit) {
       chrome.storage.local.remove(`rad_range_${unit}`);
       return;
     }
-    fromPage = pref.from ?? 1;
-    toPage   = pref.to   ?? null;
+    const lo = Math.max(RANGE_MIN, Math.min(pref.from ?? 1, Math.max(RANGE_MIN, rangeMax - 1)));
+    const hi = pref.to != null && pref.to < rangeMax ? Math.max(lo + 1, pref.to) : null;
+    fromPage = lo;
+    toPage   = hi;
     updateRangeUI();
   });
 }
@@ -1133,7 +1136,7 @@ chrome.runtime.onMessage.addListener(msg => {
   switch (msg.type) {
     case 'STATUS':
       setStatus(msg.text);
-      if (msg.text && (msg.text.startsWith('Скачивание') || msg.text.startsWith('PDF: загрузка')) && btnAll.classList.contains('searching')) {
+      if (msg.text && /^(?:Скачивание|КАИСА: скачивание|PDF: загрузка|PDF\/КАИСА: страница)/.test(msg.text) && btnAll.classList.contains('searching')) {
         btnAllText.textContent = isPDFMode ? 'Загрузка страниц…' : 'Загрузка…';
         btnAll.classList.remove('searching');
       }
@@ -1188,7 +1191,7 @@ chrome.runtime.onMessage.addListener(msg => {
 
     case 'SETTINGS_UPDATED':
       if (msg.settings?.theme != null) applyTheme(msg.settings.theme);
-      if (msg.settings?.maxPages && msg.settings.maxPages !== rangeMax) {
+      if (!knownDocTotal && msg.settings?.maxPages && msg.settings.maxPages !== rangeMax) {
         rangeMax = msg.settings.maxPages;
         if (toPage === null || toPage > rangeMax) toPage = null;
         updateRangeUI();
@@ -1205,10 +1208,12 @@ chrome.runtime.onMessage.addListener(msg => {
 
   chrome.storage.sync.get({ theme: 'auto', maxPages: 1500 }, items => {
     applyTheme(items.theme);
-    rangeMax = items.maxPages || 1500;
-    thumbEnd.setAttribute('aria-valuemax', rangeMax);
-    thumbStart.setAttribute('aria-valuemax', rangeMax);
-    updateRangeUI();
+    if (!knownDocTotal) {
+      rangeMax = items.maxPages || 1500;
+      thumbEnd.setAttribute('aria-valuemax', rangeMax);
+      thumbStart.setAttribute('aria-valuemax', rangeMax);
+      updateRangeUI();
+    }
   });
 
   chrome.storage.local.get({ rad_history: [] }, data => {
@@ -1225,6 +1230,16 @@ chrome.runtime.onMessage.addListener(msg => {
 
     setArchivePage(!!state.isArchivePage);
 
+    if (Number.isFinite(state.totalPages) && state.totalPages >= 1) {
+      knownDocTotal = state.totalPages;
+      rangeMax      = Math.max(2, state.totalPages);
+      if (fromPage >= rangeMax) fromPage = 1;
+      if (toPage !== null && toPage >= rangeMax) toPage = null;
+      thumbEnd.setAttribute('aria-valuemax', rangeMax);
+      thumbStart.setAttribute('aria-valuemax', rangeMax);
+      updateRangeUI();
+    }
+
     currentUnit = state.unit || null;
     if (currentUnit) { loadNotes(currentUnit); loadRangePref(currentUnit); }
 
@@ -1238,7 +1253,10 @@ chrome.runtime.onMessage.addListener(msg => {
       // Открытая страница НЕ сужает диапазон: «Скачать документ» и PDF всегда
       // берут дело целиком (или явно заданный шкалой диапазон). Иначе, открыв
       // дело на 2-й странице, пользователь получал бы только её.
-      setStatus(`Открыта стр. ${state.currentPage} — качаем весь документ (диапазон — шкалой)`);
+      const totalSuffix = state.totalPages ? ` из ${state.totalPages}` : '';
+      setStatus(`Открыта стр. ${state.currentPage}${totalSuffix} — качаем весь документ (диапазон — шкалой)`);
+    } else if (state.totalPages && !state.isRunning && state.isArchivePage) {
+      setStatus(`В документе ${state.totalPages} стр. — готов к загрузке`);
     }
 
     if (state.isRunning) {
