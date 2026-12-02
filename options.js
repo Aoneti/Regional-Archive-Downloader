@@ -5,6 +5,7 @@ const DEFAULTS = {
   startFromCurrent:    true,
   concurrentDownloads: 4,
   adaptiveSpeed:       false,
+  zipMode:             false,
   theme:               'auto'
 };
 
@@ -104,6 +105,7 @@ function load() {
     $('createFolders').checked     = !!items.createFolders;
     $('startFromCurrent').checked  = !!items.startFromCurrent;
     $('adaptiveSpeed').checked     = !!items.adaptiveSpeed;
+    $('zipMode').checked           = !!items.zipMode;
     $('delayMs').value             = items.delayMs             ?? DEFAULTS.delayMs;
     $('maxPages').value            = items.maxPages            ?? DEFAULTS.maxPages;
     $('concurrentDownloads').value = items.concurrentDownloads ?? DEFAULTS.concurrentDownloads;
@@ -148,6 +150,7 @@ function save() {
     startFromCurrent:    !!$('startFromCurrent').checked,
     concurrentDownloads,
     adaptiveSpeed:       !!$('adaptiveSpeed').checked,
+    zipMode:             !!$('zipMode').checked,
     theme
   };
 
@@ -222,6 +225,9 @@ document.addEventListener('DOMContentLoaded', () => {
   load();
   $('saveBtn') .addEventListener('click', save);
   $('resetBtn').addEventListener('click', resetDefaults);
+  // Дублирующие кнопки для узких экранов (без inline-обработчиков — запрещены CSP расширения)
+  $('saveBtn2').addEventListener('click', save);
+  $('resetBtn2').addEventListener('click', resetDefaults);
 });
 
 // ── Управление проектами и заметками ─────────────────────────────────────────
@@ -275,14 +281,14 @@ function renderProjectsMgmt(projects) {
     const statusSpan = document.createElement('span');
     statusSpan.className = `project-mgmt-status${isDone ? '' : ' active'}`;
     statusSpan.dataset.idx = idx;
-    statusSpan.textContent = isDone ? '✓ Готово' : '● В работе';
+    radIconLabel(statusSpan, isDone ? 'check' : 'dot', isDone ? 'Готово' : 'В работе');
 
     const delBtn = document.createElement('button');
     delBtn.className = 'project-mgmt-del';
     delBtn.dataset.idx = idx;
     delBtn.title = 'Удалить проект';
     delBtn.setAttribute('aria-label', 'Удалить');
-    delBtn.textContent = '✕';
+    radSetIcon(delBtn, 'x');
 
     head.append(colorDot, nameSpan, statusSpan, delBtn);
 
@@ -320,7 +326,7 @@ function renderProjectsMgmt(projects) {
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.title = 'Открыть документ';
-        link.textContent = `${unitStr} ↗`; // безопасно: textContent
+        radIconLabel(link, 'external', unitStr); // безопасно: textContent
         tag.appendChild(link);
       } else {
         const plain = document.createElement('span');
@@ -333,7 +339,7 @@ function renderProjectsMgmt(projects) {
       removeBtn.dataset.unit = unitStr;
       removeBtn.dataset.idx = idx;
       removeBtn.title = 'Исключить дело';
-      removeBtn.textContent = '✕';
+      radSetIcon(removeBtn, 'x');
       tag.appendChild(removeBtn);
 
       unitsDiv.appendChild(tag);
@@ -446,7 +452,7 @@ function loadNotesMgmt(query) {
         delBtn.dataset.key = key;
         delBtn.title = 'Удалить заметку';
         delBtn.setAttribute('aria-label', 'Удалить');
-        delBtn.textContent = '✕';
+        radSetIcon(delBtn, 'x');
 
         head.append(unitSpan, delBtn);
 

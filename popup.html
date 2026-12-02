@@ -282,7 +282,7 @@ html.dark .toast { background: #eee; color: #111; }
 .accordion-toggle:hover { color: var(--text); }
 .accordion-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 3px; }
 .accordion-right { display: flex; align-items: center; gap: 6px; }
-.accordion-chevron { font-size: 10px; color: var(--text-muted); transition: transform 0.2s; display: inline-block; }
+.accordion-chevron { font-size: 12px; color: var(--text-muted); transition: transform 0.2s; display: inline-flex; align-items: center; }
 .accordion.open .accordion-chevron { transform: rotate(180deg); }
 .accordion-body {
   overflow: hidden;
@@ -561,6 +561,18 @@ body.is-running #mainSep        { display: none; }
 /* Dark mode: lighten shadows so they read on dark backgrounds */
 html.dark .project-item  { box-shadow: 0 1px 4px rgba(0,0,0,0.28); }
 html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
+
+/* ── Встроенные SVG-иконки (офлайн) ─────────────────────────────────── */
+[data-icon] { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+.ico { width: 1em; height: 1em; flex-shrink: 0; }
+.header-gear .ico { width: 16px; height: 16px; }
+.banner-icon .ico { width: 22px; height: 22px; }
+.btn-ctrl .ico, .banner-settings-btn .ico, .btn-notes-search .ico, .history-export-btn .ico,
+.notes-saved .ico { width: 13px; height: 13px; }
+.btn-project-add .ico, .notes-search-close .ico { width: 14px; height: 14px; }
+.btn-notes-search, .history-export-btn, .banner-settings-btn, .notes-saved { display: inline-flex; align-items: center; gap: 4px; }
+.project-status .ico, .history-open .ico, .project-delete-btn .ico { width: 12px; height: 12px; }
+.project-status, .history-open, .project-delete-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 </style>
 </head>
 <body>
@@ -568,7 +580,7 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
 <!-- Шапка -->
 <div class="header">
   <span class="header-title">Regional Archive Downloader</span>
-  <button class="header-gear" id="openOptions" title="Настройки (Alt+S)" aria-label="Открыть настройки">⚙️</button>
+  <button class="header-gear" id="openOptions" title="Настройки (Alt+S)" aria-label="Открыть настройки"><span data-icon="gear"></span></button>
 </div>
 
 <!-- Toast -->
@@ -577,7 +589,7 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
 <!-- Баннер «не архивная страница» -->
 <div class="banner" id="bannerNotArchive" role="alert">
   <div class="banner-main">
-    <span class="banner-icon">🗂️</span>
+    <span class="banner-icon" data-icon="archive"></span>
     <div class="banner-body">
       <div class="banner-title">Откройте документ в архиве</div>
       <div class="banner-text">
@@ -587,7 +599,7 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
     </div>
   </div>
   <button class="banner-settings-btn" id="bannerSettingsBtn">
-    ⚙️ Открыть настройки
+    <span data-icon="gear"></span> Открыть настройки
   </button>
 </div>
 
@@ -643,11 +655,11 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
 <!-- Управление -->
 <div class="controls" id="controlsSection">
   <button id="btnPause" class="btn-ctrl" title="Пауза / Продолжить (Пробел)" disabled aria-label="Пауза">
-    <span id="pauseIcon" aria-hidden="true">⏸</span>
+    <span id="pauseIcon" data-icon="pause" aria-hidden="true"></span>
     <span id="pauseLabel">Пауза</span>
   </button>
   <button id="btnStop" class="btn-ctrl danger" title="Остановить (Escape)" disabled aria-label="Остановить">
-    ⏹ Стоп
+    <span data-icon="stop"></span> Стоп
   </button>
 </div>
 
@@ -677,19 +689,19 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
     <span>Заметки</span>
     <span class="accordion-right">
       <span class="notes-dot" id="notesDot" aria-hidden="true"></span>
-      <span class="accordion-chevron" aria-hidden="true">▼</span>
+      <span class="accordion-chevron" data-icon="chevron" aria-hidden="true"></span>
     </span>
   </button>
   <div class="accordion-body" id="notesBody" role="region" aria-label="Заметки к документу">
     <div class="notes-toolbar">
-      <button class="btn-notes-search" id="btnNotesSearch" title="Поиск по всем заметкам">🔍 Найти</button>
+      <button class="btn-notes-search" id="btnNotesSearch" title="Поиск по всем заметкам"><span data-icon="search"></span> Найти</button>
     </div>
     <textarea class="notes-area" id="notesArea"
       placeholder="Заметки по делу: имена, даты, страницы…"
       maxlength="4000" aria-label="Текст заметки"></textarea>
     <div id="notesTags" class="notes-tags"></div>
     <div class="notes-footer">
-      <span class="notes-saved" id="notesSaved" aria-live="polite">✓ Сохранено</span>
+      <span class="notes-saved" id="notesSaved" aria-live="polite"><span data-icon="check"></span> Сохранено</span>
       <span class="notes-chars" id="notesChars">0 / 4000</span>
     </div>
   </div>
@@ -701,7 +713,7 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
           aria-expanded="false" aria-controls="exportBody">
     <span>Экспорт метаданных</span>
     <span class="accordion-right">
-      <span class="accordion-chevron" aria-hidden="true">▼</span>
+      <span class="accordion-chevron" data-icon="chevron" aria-hidden="true"></span>
     </span>
   </button>
   <div class="accordion-body" id="exportBody" role="region" aria-label="Экспорт метаданных документа">
@@ -719,14 +731,14 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
     <span>Проекты</span>
     <span class="accordion-right">
       <span class="projects-count" id="projectsCount">0</span>
-      <span class="accordion-chevron" aria-hidden="true">▼</span>
+      <span class="accordion-chevron" data-icon="chevron" aria-hidden="true"></span>
     </span>
   </button>
   <div class="accordion-body" id="projectsBody" role="region" aria-label="Проекты исследований">
     <div class="projects-add-row">
       <input type="text" id="projectNameInput" class="project-name-input"
              placeholder="Название проекта…" maxlength="80">
-      <button class="btn-project-add" id="btnProjectAdd" title="Создать проект">＋</button>
+      <button class="btn-project-add" id="btnProjectAdd" title="Создать проект" aria-label="Создать проект"><span data-icon="plus"></span></button>
     </div>
     <div class="projects-list" id="projectsList"></div>
     <div class="projects-empty" id="projectsEmpty">Нет проектов</div>
@@ -739,7 +751,7 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
     <span>История загрузок</span>
     <span class="accordion-right">
       <span class="history-count" id="historyCount">0</span>
-      <span class="accordion-chevron" aria-hidden="true">▼</span>
+      <span class="accordion-chevron" data-icon="chevron" aria-hidden="true"></span>
     </span>
   </button>
   <div class="accordion-body" id="historyBody" role="region" aria-label="История загрузок">
@@ -748,8 +760,9 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
         <option value="">Все форматы</option>
         <option value="jpg">JPG</option>
         <option value="pdf">PDF</option>
+        <option value="zip">ZIP</option>
       </select>
-      <button class="history-export-btn" id="historyExportCSV" title="Экспорт истории в CSV">⬇ CSV</button>
+      <button class="history-export-btn" id="historyExportCSV" title="Экспорт истории в CSV"><span data-icon="download"></span> CSV</button>
     </div>
     <div class="history-stats" id="historyStats"></div>
     <div class="history-list" id="historyList" role="list">
@@ -762,7 +775,7 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
 <div class="notes-search-overlay" id="notesSearchOverlay">
   <div class="notes-search-header">
     <span class="notes-search-title">Поиск по заметкам</span>
-    <button class="notes-search-close" id="notesSearchClose" aria-label="Закрыть">✕</button>
+    <button class="notes-search-close" id="notesSearchClose" aria-label="Закрыть"><span data-icon="x"></span></button>
   </div>
   <div class="notes-search-bar">
     <input type="text" id="notesSearchInput" class="notes-search-field"
@@ -775,13 +788,14 @@ html.dark .summary-card  { box-shadow: 0 2px 12px rgba(0,0,0,0.35); }
 
 <!-- Подвал -->
 <div class="footer">
-  <span class="footer-brand">v3.0.1</span>
+  <span class="footer-brand">v3.1.0</span>
   <div class="footer-keys">
     <kbd class="kbd">Пробел</kbd><span class="footer-key-hint">пауза</span>
     <kbd class="kbd">Esc</kbd><span class="footer-key-hint">стоп</span>
   </div>
 </div>
 
+<script src="ui-icons.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

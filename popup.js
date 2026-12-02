@@ -386,7 +386,7 @@ function setRunningUI(running, paused) {
   btnPause.disabled   = !running;
   btnStop.disabled    = !running;
 
-  pauseIcon.textContent  = paused ? '▶' : '⏸';
+  radSetIcon(pauseIcon, paused ? 'play' : 'pause');
   pauseLabel.textContent = paused ? 'Продолжить' : 'Пауза';
 
   progressBar.classList.toggle('active', running && !paused);
@@ -643,7 +643,7 @@ function showNotesUnitBanner(selectedUnit, originalUnit) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.title = 'Открыть документ в новой вкладке';
-      link.textContent = `Unit ${selectedUnit} ↗`; // безопасно: textContent
+      radIconLabel(link, 'external', `Unit ${selectedUnit}`); // безопасно: textContent
       textSpan.appendChild(link);
     } else {
       const unitSpan = document.createElement('span');
@@ -775,7 +775,7 @@ function renderProjects(projects) {
     el.className = 'project-item';
 
     const units       = proj.units || [];
-    const statusLabel = proj.status === 'done' ? '✓ Готово' : '● В работе';
+    const isDoneProj  = proj.status === 'done';
     const color       = proj.color || '#7FBE00';
 
     // ── Заголовок карточки ────────────────────────────────────────────────
@@ -797,7 +797,7 @@ function renderProjects(projects) {
     statusBtn.className = `project-status${proj.status !== 'done' ? ' active' : ''}`;
     statusBtn.dataset.idx = idx;
     statusBtn.title = 'Переключить статус';
-    statusBtn.textContent = statusLabel;
+    radIconLabel(statusBtn, isDoneProj ? 'check' : 'dot', isDoneProj ? 'Готово' : 'В работе');
 
     // Кнопка добавить дело
     const addUnitBtn = document.createElement('button');
@@ -812,7 +812,7 @@ function renderProjects(projects) {
     delBtn.dataset.idx = idx;
     delBtn.title = 'Удалить проект';
     delBtn.setAttribute('aria-label', 'Удалить');
-    delBtn.textContent = '✕';
+    radSetIcon(delBtn, 'x');
 
     head.append(colorDot, nameSpan, statusBtn, addUnitBtn, delBtn);
     el.appendChild(head);
@@ -1020,7 +1020,7 @@ function renderHistory(entries) {
     openBtn.className = 'history-open';
     openBtn.title = 'Открыть документ в новой вкладке';
     openBtn.setAttribute('aria-label', 'Открыть документ');
-    openBtn.textContent = '↗';
+    radSetIcon(openBtn, 'external');
 
     if (entry.url && safeHref(entry.url)) {
       openBtn.addEventListener('click', () => chrome.tabs.create({ url: entry.url }));
@@ -1096,7 +1096,7 @@ btnPDF.addEventListener('click', () => {
 btnPause.addEventListener('click', () => {
   if (!isRunning) return;
   isPaused = !isPaused;
-  pauseIcon.textContent  = isPaused ? '▶' : '⏸';
+  radSetIcon(pauseIcon, isPaused ? 'play' : 'pause');
   pauseLabel.textContent = isPaused ? 'Продолжить' : 'Пауза';
   progressBar.classList.toggle('active', !isPaused);
   if (isPaused) { setStatus('Пауза'); sendToActiveTab({ type: 'PAUSE' }); }
@@ -1233,7 +1233,7 @@ chrome.runtime.onMessage.addListener(msg => {
       const ageMin   = Math.round((Date.now() - (rs.savedAt ?? 0)) / 60000);
       const resumePg = rs.lastPage + 1;
       if (resumePg > 1 && resumePg <= rangeMax) { fromPage = resumePg; updateRangeUI(); }
-      setStatus(`↩ Прервано на стр. ${rs.lastPage} из ${rs.totalPages} (${ageMin} мин. назад) — двойной клик по слайдеру для сброса`);
+      setStatus(`Прервано на стр. ${rs.lastPage} из ${rs.totalPages} (${ageMin} мин. назад) — двойной клик по слайдеру для сброса`);
     } else if (state.currentPage && state.currentPage > 1 && !state.isRunning) {
       // Открытая страница НЕ сужает диапазон: «Скачать документ» и PDF всегда
       // берут дело целиком (или явно заданный шкалой диапазон). Иначе, открыв

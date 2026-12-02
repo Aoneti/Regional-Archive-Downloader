@@ -102,12 +102,12 @@ html.dark .btn-reset{border-color:#555;}
 .type-badge{display:inline-flex;align-items:center;font-size:11px;font-weight:700;letter-spacing:0.3px;padding:2px 7px;border-radius:4px;flex-shrink:0;line-height:1.5;white-space:nowrap;}
 .type-badge.standard{background:rgba(127,190,0,0.12);color:#507800;}
 html.dark .type-badge.standard{background:rgba(244,106,21,0.12);color:#F46A15;}
-.type-badge.elar{background:rgba(99,102,241,0.12);color:#4338ca;}
-html.dark .type-badge.elar{background:rgba(99,102,241,0.2);color:#818cf8;}
 .type-badge.vrr{background:rgba(20,184,166,0.12);color:#0f766e;}
 html.dark .type-badge.vrr{background:rgba(20,184,166,0.2);color:#2dd4bf;}
-.type-badge.arsvo{background:rgba(251,146,60,0.12);color:#c2410c;}
-html.dark .type-badge.arsvo{background:rgba(251,146,60,0.2);color:#fb923c;}
+.type-badge.goskatalog{background:rgba(59,130,246,0.12);color:#1d4ed8;}
+html.dark .type-badge.goskatalog{background:rgba(59,130,246,0.2);color:#60a5fa;}
+.type-badge.prlib{background:rgba(236,72,153,0.12);color:#be185d;}
+html.dark .type-badge.prlib{background:rgba(236,72,153,0.2);color:#f472b6;}
 .type-badge.yandex{background:rgba(250,204,21,0.14);color:#a16207;}
 html.dark .type-badge.yandex{background:rgba(250,204,21,0.2);color:#fde047;}
 .type-badge.cgamos{background:rgba(168,85,247,0.12);color:#7c3aed;}
@@ -223,6 +223,20 @@ html.dark .notes-mgmt-item { box-shadow: 0 1px 3px rgba(0,0,0,0.18); }
   .actions-sticky { display: none; }
   .actions-right  { display: flex; }
 }
+
+/* ── Встроенные SVG-иконки (офлайн) ─────────────────────────────────── */
+[data-icon]{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;}
+.ico{width:1em;height:1em;flex-shrink:0;}
+.preset .ico{width:13px;height:13px;margin-right:3px;}
+.preset{display:inline-flex;align-items:center;justify-content:center;}
+.archives-title{display:inline-flex;align-items:center;gap:6px;}
+.archives-title .ico{width:15px;height:15px;}
+.archives-toggle-icon .ico{width:13px;height:13px;}
+.archives-search-icon{display:inline-flex;}
+.archives-search-icon .ico{width:14px;height:14px;}
+.archives-clear .ico{width:13px;height:13px;}
+.project-mgmt-status,.project-mgmt-del,.project-unit-remove,.notes-mgmt-del{display:inline-flex;align-items:center;gap:4px;}
+.project-mgmt-status .ico,.project-mgmt-del .ico,.project-unit-remove .ico,.notes-mgmt-del .ico{width:12px;height:12px;}
 </style>
 </head>
 <body>
@@ -246,10 +260,10 @@ html.dark .notes-mgmt-item { box-shadow: 0 1px 3px rgba(0,0,0,0.18); }
           <input type="number" class="mini" id="delayMs" min="0" max="3000" step="50" value="250">
         </div>
         <div class="presets" role="group">
-          <button class="preset" data-target="delayMs" data-value="0">&#x26A1; Быстро</button>
-          <button class="preset active" data-target="delayMs" data-value="250">&#x2726; Нормально</button>
-          <button class="preset" data-target="delayMs" data-value="600">&#x1F422; Медленно</button>
-          <button class="preset" data-target="delayMs" data-value="1200">&#x1F33F; Вежливо</button>
+          <button class="preset" data-target="delayMs" data-value="0"><span data-icon="bolt"></span> Быстро</button>
+          <button class="preset active" data-target="delayMs" data-value="250"><span data-icon="checkcircle"></span> Нормально</button>
+          <button class="preset" data-target="delayMs" data-value="600"><span data-icon="clock"></span> Медленно</button>
+          <button class="preset" data-target="delayMs" data-value="1200"><span data-icon="shield"></span> Вежливо</button>
         </div>
         <div class="hint">Время ожидания между запросами на скачивание. Меньше — быстрее, но больше нагрузка на сервер архива.</div>
       </div>
@@ -313,6 +327,16 @@ html.dark .notes-mgmt-item { box-shadow: 0 1px 3px rgba(0,0,0,0.18); }
           <div class="hint" style="margin-top:2px">Если выключено — файлы сохраняются в корень загрузок как <code>unit_ID_pNNN.jpg</code></div>
         </label>
       </div>
+      <div class="toggle-row">
+        <label class="toggle-checkbox">
+          <input type="checkbox" id="zipMode">
+          <span class="toggle-track"></span>
+        </label>
+        <label class="toggle-label" for="zipMode">
+          Сохранять одним ZIP-архивом
+          <div class="hint" style="margin-top:2px">Действует для Яндекс.Архива, Госкаталога и Президентской библиотеки: вместо отдельных файлов скачивается один архив</div>
+        </label>
+      </div>
     </div>
 
     <div class="section">
@@ -356,27 +380,28 @@ html.dark .notes-mgmt-item { box-shadow: 0 1px 3px rgba(0,0,0,0.18); }
 
     <div class="section">
       <button class="archives-toggle" id="archivesToggle" aria-expanded="false">
-        <span>&#x1F5C3;&#xFE0F; Поддерживаемые архивы</span>
+        <span class="archives-title"><span data-icon="archive"></span> Поддерживаемые архивы</span>
         <span class="archives-toggle-meta">
           <span class="archives-total-badge" id="archivesTotalBadge">40</span>
-          <span class="archives-toggle-icon" aria-hidden="true">&#x25BC;</span>
+          <span class="archives-toggle-icon" data-icon="chevron" aria-hidden="true"></span>
         </span>
       </button>
       <div class="archives-body" id="archivesBody">
         <div class="archives-controls">
           <div class="archives-search-wrap">
-            <span class="archives-search-icon">&#x1F50D;</span>
+            <span class="archives-search-icon" data-icon="search"></span>
             <input class="archives-search" id="archivesSearch" type="text"
                    placeholder="Поиск по названию или адресу..." autocomplete="off" spellcheck="false">
-            <button class="archives-clear" id="archivesClear" aria-label="Очистить">&#x2715;</button>
+            <button class="archives-clear" id="archivesClear" aria-label="Очистить"><span data-icon="x"></span></button>
           </div>
         </div>
         <div class="type-filters" id="typeFilters" role="group">
           <button class="type-pill active" data-type="all">Все <span class="pill-count" id="countAll"></span></button>
           <button class="type-pill" data-type="standard">Стандартный <span class="pill-count" id="countStandard"></span></button>
-          <button class="type-pill" data-type="elar">ЭЛАР <span class="pill-count" id="countElar"></span></button>
           <button class="type-pill" data-type="vrr">VRR <span class="pill-count" id="countVrr"></span></button>
           <button class="type-pill" data-type="yandex">Яндекс <span class="pill-count" id="countYandex"></span></button>
+          <button class="type-pill" data-type="goskatalog">Госкаталог <span class="pill-count" id="countGoskatalog"></span></button>
+          <button class="type-pill" data-type="prlib">ПБ <span class="pill-count" id="countPrlib"></span></button>
           <button class="type-pill" data-type="cgamos">ЦГА <span class="pill-count" id="countCgamos"></span></button>
           <button class="type-pill" data-type="kaisa">КАИСА <span class="pill-count" id="countKaisa"></span></button>
         </div>
@@ -387,14 +412,15 @@ html.dark .notes-mgmt-item { box-shadow: 0 1px 3px rgba(0,0,0,0.18); }
 
     <!-- Кнопки сохранения — дублируются для узких экранов -->
     <div class="actions actions-right">
-      <button class="btn btn-save" onclick="document.getElementById('saveBtn').click()">Сохранить</button>
-      <button class="btn btn-reset" onclick="document.getElementById('resetBtn').click()">Сбросить</button>
+      <button class="btn btn-save" id="saveBtn2">Сохранить</button>
+      <button class="btn btn-reset" id="resetBtn2">Сбросить</button>
     </div>
 
   </div><!-- /.layout-archives -->
 
 </div><!-- /.layout -->
 
+<script src="ui-icons.js"></script>
 <script src="options.js"></script>
 <script src="options-archives.js"></script>
 </body>

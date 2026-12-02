@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Regional Archive Downloader",
-  "version": "3.0.1",
-  "description": "Скачивание документов из региональных архивов России",
+  "version": "3.1.0",
+  "description": "Скачивание документов из региональных архивов России, Яндекс.Архива, Госкаталога и Президентской библиотеки",
   "permissions": [
     "downloads",
     "activeTab",
     "storage",
     "notifications",
-    "alarms"
+    "alarms",
+    "webRequest"
   ],
   "host_permissions": [
     "https://af.yar-archives.ru/*",
@@ -22,41 +23,12 @@
     "http://archives.tverreg.ru/*",
     "https://ns2.xn--80aaccp4ajwpkgbl4lpb.xn--p1ai/*",
     "http://ns2.xn--80aaccp4ajwpkgbl4lpb.xn--p1ai/*",
-    "https://arsvo.ru/*",
-    "https://gavo.arsvo.ru/*",
-    "http://gavo.arsvo.ru/*",
-    "https://ya.ru/*",
-    "https://yandex.ru/*",
     "https://cgamos.ru/*",
     "https://www.cgamos.ru/*",
     "https://mos-nha.ru/*",
     "https://www.mos-nha.ru/*",
-    "https://ais.archive74.ru/*",
-    "https://archive74.ru/*",
-    "http://188.191.26.35:52152/*",
     "https://archivesugra.ru/*",
-    "https://ea.yanao.ru/*",
-    "https://gosarhiv.yanao.ru/*",
-    "https://aisarhiv.sev.gov.ru/*",
-    "https://sevarchiv.ru/*",
-    "https://kga.rkursk.ru/*",
-    "https://archive.rkursk.ru/*",
-    "https://aisdafmo.gov-murman.ru/*",
-    "https://www.murmanarchiv.ru/*",
-    "https://cgaso.regsamarh.ru/*",
-    "https://regsamarh.ru/*",
-    "https://eais.sakhalin.gov.ru/*",
     "https://giaso.ru/*",
-    "https://archive.sakha.gov.ru/*",
-    "https://archivesakha.ru/*",
-    "https://gisais.stavkomarchiv.ru/*",
-    "https://stavkomarchiv.ru/*",
-    "https://chitzal.eais.tatar.ru/*",
-    "https://ga.tatarstan.ru/*",
-    "https://ais.arhivpnz.ru/*",
-    "https://arhivpnz.ru/*",
-    "https://gato.72to.ru/*",
-    "https://archiv.72to.ru/*",
     "https://giachr.archives21.ru/*",
     "https://catalog.krasarh.ru/*",
     "https://archives.dvinaland.ru/*",
@@ -93,7 +65,14 @@
     "https://mkukga.admkrsk.ru/*",
     "https://krasmun.krasarh.ru/*",
     "https://altarchives.ru/*",
-    "https://sogaspi.regsamarh.ru/*"
+    "https://ya.ru/*",
+    "https://yandex.ru/*",
+    "https://goskatalog.ru/*",
+    "https://*.goskatalog.ru/*",
+    "https://catalog.shm.ru/*",
+    "https://*.shm.ru/*",
+    "https://prlib.ru/*",
+    "https://*.prlib.ru/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
@@ -103,7 +82,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "YARchive Downloader"
+    "default_title": "Regional Archive Downloader"
   },
   "options_ui": {
     "page": "options.html",
@@ -129,41 +108,12 @@
         "http://archives.tverreg.ru/*",
         "https://ns2.xn--80aaccp4ajwpkgbl4lpb.xn--p1ai/*",
         "http://ns2.xn--80aaccp4ajwpkgbl4lpb.xn--p1ai/*",
-        "https://arsvo.ru/*",
-        "https://gavo.arsvo.ru/*",
-        "http://gavo.arsvo.ru/*",
-        "https://ya.ru/*",
-        "https://yandex.ru/*",
         "https://cgamos.ru/*",
         "https://www.cgamos.ru/*",
         "https://mos-nha.ru/*",
         "https://www.mos-nha.ru/*",
-        "https://ais.archive74.ru/*",
-        "https://archive74.ru/*",
-        "http://188.191.26.35:52152/*",
         "https://archivesugra.ru/*",
-        "https://ea.yanao.ru/*",
-        "https://gosarhiv.yanao.ru/*",
-        "https://aisarhiv.sev.gov.ru/*",
-        "https://sevarchiv.ru/*",
-        "https://kga.rkursk.ru/*",
-        "https://archive.rkursk.ru/*",
-        "https://aisdafmo.gov-murman.ru/*",
-        "https://www.murmanarchiv.ru/*",
-        "https://cgaso.regsamarh.ru/*",
-        "https://regsamarh.ru/*",
-        "https://eais.sakhalin.gov.ru/*",
         "https://giaso.ru/*",
-        "https://archive.sakha.gov.ru/*",
-        "https://archivesakha.ru/*",
-        "https://gisais.stavkomarchiv.ru/*",
-        "https://stavkomarchiv.ru/*",
-        "https://chitzal.eais.tatar.ru/*",
-        "https://ga.tatarstan.ru/*",
-        "https://ais.arhivpnz.ru/*",
-        "https://arhivpnz.ru/*",
-        "https://gato.72to.ru/*",
-        "https://archiv.72to.ru/*",
         "https://giachr.archives21.ru/*",
         "https://catalog.krasarh.ru/*",
         "https://archives.dvinaland.ru/*",
@@ -199,10 +149,48 @@
         "https://catalog.gosarhivrt.ru/*",
         "https://mkukga.admkrsk.ru/*",
         "https://krasmun.krasarh.ru/*",
-        "https://altarchives.ru/*",
-        "https://sogaspi.regsamarh.ru/*"
+        "https://altarchives.ru/*"
       ],
       "js": [
+        "content-script.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://ya.ru/*",
+        "https://yandex.ru/*"
+      ],
+      "js": [
+        "jszip.min.js",
+        "adapters/common.js",
+        "adapters/yandex.js",
+        "content-script.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://goskatalog.ru/portal/*",
+        "https://catalog.shm.ru/*"
+      ],
+      "js": [
+        "jszip.min.js",
+        "adapters/common.js",
+        "adapters/goskatalog.js",
+        "content-script.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.prlib.ru/item/*",
+        "https://prlib.ru/item/*"
+      ],
+      "js": [
+        "jszip.min.js",
+        "adapters/common.js",
+        "adapters/prlib.js",
         "content-script.js"
       ],
       "run_at": "document_idle"

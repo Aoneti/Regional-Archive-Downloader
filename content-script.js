@@ -10,8 +10,19 @@ const DEFAULTS = {
   startFromCurrent:    true,
   concurrentDownloads: 4,
   adaptiveSpeed:       false,
+  zipMode:             false,
   theme:               'auto'
 };
+
+// ── Реестр адаптеров отдельных сервисов ────────────────────────────────────────
+// Яндекс.Архив, Госкаталог и Президентская библиотека подключаются отдельными
+// файлами (adapters/*.js), которые грузятся ДО этого скрипта и регистрируют себя
+// в общем списке. Каждый адаптер: { type, matches(), info(), currentPage(),
+// downloadAll(from,to), generatePDF(from,to), downloadCurrent(info,cfg), getPreview(info) }.
+const RAD_SITE_ADAPTERS = (globalThis.__RAD_SITE_ADAPTERS__ = globalThis.__RAD_SITE_ADAPTERS__ || []);
+function getSiteAdapter(type) {
+  return RAD_SITE_ADAPTERS.find(a => a.type === type) || null;
+}
 
 let settingsCache = null;
 
@@ -324,7 +335,7 @@ class AdaptiveThrottle {
       this.currentDelay = Math.max(this.baseDelay, Math.round(this.currentDelay * 0.80));
       this._ok = 0;
       log(`[throttle] reduced → ${this.currentDelay} ms`);
-      sendStatus(`↓ Задержка снижена до ${this.currentDelay} мс`);
+      sendStatus(`Задержка снижена до ${this.currentDelay} мс`);
     }
   }
 
@@ -335,7 +346,7 @@ class AdaptiveThrottle {
     const prev        = this.currentDelay;
     this.currentDelay = Math.min(this._MAX_DELAY, Math.round(prev * 2 + 1000));
     log(`[throttle] backed off: ${prev} → ${this.currentDelay} ms (status=${status})`);
-    sendStatus(`⚠ Сервер (${status || 'timeout'}) — задержка увеличена до ${this.currentDelay} мс`);
+    sendStatus(`Сервер (${status || 'timeout'}) — задержка увеличена до ${this.currentDelay} мс`);
   }
 
   reset() {
@@ -413,7 +424,7 @@ function getTitleFromPage() {
   const vrrName = document.getElementById('VRR_SV_name');
   if (vrrName?.textContent?.trim()) return vrrName.textContent.trim();
 
-  // Яндекс Архив: путь фонда/описи/дела в заголовке документа
+  // Яндекс.Архив: путь фонда/описи/дела в заголовке документа
   const yaPath = document.querySelector('.OneDocumentHeader-Path');
   if (yaPath) {
     const text = Array.from(yaPath.childNodes)
@@ -594,16 +605,8 @@ function getViewerTotalPagesHint() {
 }
 
 function detectCurrentPage() {
-  if (isArsvoPage()) {
-    const el = document.getElementById(
-      'MainPlaceHolder_StorageFilesViewerControl_h_currentImagePageNumber'
-    );
-    if (el) {
-      const n = parseInt(el.value);
-      if (!isNaN(n) && n >= 0) return n + 1;
-    }
-    return getArsvoCurrentPage();
-  }
+  const siteAdapter = RAD_SITE_ADAPTERS.find(ad => ad.matches());
+  if (siteAdapter) return siteAdapter.currentPage();
 
   // Просмотрщик с номером страницы в хеше / поле «N из M».
   const viewerPage = detectYarViewerPage();
@@ -757,354 +760,7 @@ function getVrrCurrentOffset(unitId) {
   return offsets.length > 0 ? offsets[0] : 0;
 }
 
-// ── ELAR Адаптер ──────────
-
-const ARSVO_GUID_SEL =
-  '#MainPlaceHolder_StorageFilesViewerControl_DeepZoomImageViewer_h_fileId';
-
-function isArsvoPage() {
-  if (document.querySelector(ARSVO_GUID_SEL)?.value?.includes('-')) return true;
-  if (document.getElementById('storageFilesViewerPnl')) return true;
-  return !!(
-    document.querySelector('img[src*="ImageFile.ashx"][src*="id="]') ||
-    document.querySelector('img[src*="ImageFile.ashx"][src*="Id="]') ||
-    document.querySelector('img[src*="ImageFilePart.ashx"]')
-  );
-}
-function isElarPage() {
-  return !!(document.getElementById('storageFilesViewerPnl') ||
-            document.querySelector('[id$="ForwardBtn"]'));
-}
-
-function getArsvoUnitId() {
-  const m = location.search.match(/[?&]ItemId=(\d+)/i);
-  if (m) return m[1];
-  const elarM = location.search.match(/[?&](?:id|unitId|unitid)=(\d+)/i);
-  if (elarM) return elarM[1];
-  const pathM = location.pathname.match(/\/(\d{4,})\/?$/);
-  if (pathM) return pathM[1];
-  const link = document.querySelector('a[href*="ItemId="]');
-  if (link) {
-    const lm = link.href.match(/ItemId=(\d+)/);
-    if (lm) return lm[1];
-  }
-  return null;
-}
-
-function getArsvoGuid() {
-  const el = document.querySelector(ARSVO_GUID_SEL);
-  if (el?.value?.includes('-')) return el.value;
-  for (const sel of [
-    'input[type="hidden"][id*="_h_fileId"]',
-    'input[type="hidden"][id*="FileId"]',
-    'input[type="hidden"][name*="fileId"]',
-  ]) {
-    const inp = document.querySelector(sel);
-    if (inp?.value?.match(/^[0-9a-f-]{36}$/i)) return inp.value;
-  }
-
-  const GUID_RE = /[?&][Ii]d=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-  for (const sel of ['img[src*="ImageFile.ashx"]', 'img[src*="ImageFilePart.ashx"]']) {
-    for (const img of document.querySelectorAll(sel)) {
-      const src = img.getAttribute('src') || '';
-      const m   = src.match(GUID_RE);
-      if (m) {
-        log('ЭЛАР GUID из URL тайла:', m[1]);
-        return m[1];
-      }
-    }
-  }
-
-  return null;
-}
-
-function getArsvoCurrentPage() {
-  const el1 = document.getElementById(
-    'MainPlaceHolder_StorageFilesViewerControl_h_currentPageNumber'
-  );
-  if (el1) {
-    const n = parseInt(el1.value);
-    if (!isNaN(n) && n > 0) return n;
-  }
-  const el0 = document.getElementById(
-    'MainPlaceHolder_StorageFilesViewerControl_h_currentImagePageNumber'
-  );
-  if (el0) {
-    const n = parseInt(el0.value);
-    if (!isNaN(n) && n >= 0) return n + 1;
-  }
-  const tb = document.querySelector('input[id*="_tbCurrentPage"]');
-  if (tb) {
-    const n = parseInt(tb.value);
-    if (!isNaN(n) && n > 0) return n;
-  }
-  const tileImg = document.querySelector('img[src*="ImageFile.ashx"][src*="page="]');
-  if (tileImg) {
-    const m = (tileImg.getAttribute('src') || '').match(/[?&]page=(\d+)/);
-    if (m) return parseInt(m[1]) + 1;
-  }
-  for (const sel of ['[id*="CurrentPage"]', '[id*="currentPage"]', 'input[id*="Page"]']) {
-    const el = document.querySelector(sel);
-    if (!el) continue;
-    const n = parseInt(el.value || el.textContent);
-    if (!isNaN(n) && n > 0) return n;
-  }
-  return 1;
-}
-
-function getArsvoTotalPagesFromDOM() {
-  const hiddenSels = [
-    '#MainPlaceHolder_StorageFilesViewerControl_h_pagesCount',
-    'input[id$="_h_pagesCount"]',
-    'input[id*="PagesCount"]',
-    'input[id*="pagesCount"]',
-    'input[id*="TotalPages"]',
-    'span[id*="lbPagesCount"]',
-    'span[id*="TotalPages"]',
-    '[id*="TotalCount"]',
-    '[id*="totalCount"]',
-    '[id*="CountPages"]',
-    '[id*="PagesCount"]',
-  ];
-  for (const sel of hiddenSels) {
-    const el = document.querySelector(sel);
-    if (!el) continue;
-    const raw = el.value !== undefined ? el.value : el.textContent;
-    const n   = parseInt(raw);
-    if (!isNaN(n) && n > 0) return n;
-  }
-
-  for (const el of document.querySelectorAll('span, td, label')) {
-    const text = el.childNodes.length <= 2 ? (el.textContent || '').trim() : '';
-    if (!text || text.length > 30) continue;
-    const m = text.match(/(?:из|of|\/)\s*(\d{1,5})(?:\s|$)/i);
-    if (m) {
-      const n = parseInt(m[1]);
-      if (n > 0 && n < 50000) return n;
-    }
-  }
-
-  return null;
-}
-
-function arsvoImageUrl(guid, pageIndex) {
-  return `${location.origin}/Pages/ImageFilePart.ashx?Crop=False&Id=${guid}&Page=${pageIndex}&Zoom=1`;
-}
-
-function arsvoTileUrl(guid, pageIndex, level, x, y, tileSize = 800, overlap = 1) {
-  return `${location.origin}/Pages/ImageFile.ashx?level=${level}&x=${x}&y=${y}` +
-    `&tileSize=${tileSize}&tileOverlap=${overlap}&id=${guid}&page=${pageIndex}&rotation=0&searchtext=`;
-}
-
-function isElarSingleTileMode() {
-  const img = document.querySelector('img[src*="ImageFile.ashx"]');
-  if (!img) return false;
-  const src = img.getAttribute('src') || '';
-  const ts  = parseInt(src.match(/[?&]tileSize=(\d+)/)?.[1]);
-  return ts >= 100000;
-}
-
-function elarSingleTileUrl(guid, pageIndex) {
-  return `${location.origin}/Pages/ImageFile.ashx?level=12&x=0&y=0&tileSize=999999&tileOverlap=1&id=${guid}&page=${pageIndex}&rotation=0&searchtext=`;
-}
-
-function getArsvoTileParams() {
-  const img = document.querySelector('img[src*="ImageFile.ashx"][src*="level="]');
-  if (!img) {
-    return isElarPage()
-      ? { level: 12, tileSize: 1000, overlap: 1 }
-      : { level: 11, tileSize: 800,  overlap: 1 };
-  }
-  const src     = img.getAttribute('src') || '';
-  const level   = parseInt(src.match(/[?&]level=(\d+)/)?.[1])       || 11;
-  const tileSize= parseInt(src.match(/[?&]tileSize=(\d+)/)?.[1])    || 800;
-  const overlap = parseInt(src.match(/[?&]tileOverlap=(\d+)/)?.[1]) || 1;
-  return { level, tileSize, overlap };
-}
-
-const ARSVO_TILE_MIN_BYTES = 3000;
-
-async function tileExists(url) {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
-    const res = await fetch(url + '&_ts=' + Date.now(), {
-      signal: ctrl.signal,
-      credentials: 'include',
-    });
-    clearTimeout(timer);
-    if (!res.ok) return false;
-    const reader = res.body.getReader();
-    let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done || value == null) break;
-      total += value.length;
-      if (total >= ARSVO_TILE_MIN_BYTES) { reader.cancel(); return true; }
-    }
-    return false;
-  } catch { return false; }
-}
-
-async function probeArsvoTileGrid(guid, pageIndex, level, tileSize, overlap) {
-  const MAX_AXIS = 40;
-  const xResults = await Promise.all(
-    Array.from({ length: MAX_AXIS }, (_, x) =>
-      tileExists(arsvoTileUrl(guid, pageIndex, level, x, 0, tileSize, overlap))
-    )
-  );
-  let cols = 0;
-  for (let x = 0; x < MAX_AXIS; x++) {
-    if (!xResults[x]) break;
-    cols = x + 1;
-  }
-  if (cols === 0) return { cols: 0, rows: 0 };
-  const yResults = await Promise.all(
-    Array.from({ length: MAX_AXIS }, (_, y) =>
-      tileExists(arsvoTileUrl(guid, pageIndex, level, 0, y, tileSize, overlap))
-    )
-  );
-  let rows = 0;
-  for (let y = 0; y < MAX_AXIS; y++) {
-    if (!yResults[y]) break;
-    rows = y + 1;
-  }
-  return { cols, rows };
-}
-
-async function stitchArsvoPageOnCanvas(guid, pageIndex, progressCb) {
-  const { level, tileSize, overlap } = getArsvoTileParams();
-
-  progressCb?.(`ЭЛАР: сетка тайлов стр. ${pageIndex + 1}…`);
-  const { cols, rows } = await probeArsvoTileGrid(guid, pageIndex, level, tileSize, overlap);
-  if (cols === 0 || rows === 0) return null;
-
-  const canvas = document.createElement('canvas');
-  canvas.width  = cols * tileSize;
-  canvas.height = rows * tileSize;
-  const ctx = canvas.getContext('2d');
-
-  let loaded = 0;
-  let failed = 0;
-  const total = cols * rows;
-
-  await Promise.all(
-    Array.from({ length: rows }, (_, y) =>
-      Array.from({ length: cols }, (_, x) =>
-        new Promise(resolve => {
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            ctx.drawImage(img, x * tileSize, y * tileSize);
-            loaded++;
-            progressCb?.(`ЭЛАР: тайл ${loaded + failed}/${total} (стр. ${pageIndex + 1})`);
-            resolve();
-          };
-          img.onerror = () => {
-            failed++;
-            progressCb?.(`ЭЛАР: тайл ${loaded + failed}/${total} (стр. ${pageIndex + 1})`);
-            resolve();
-          };
-          img.src = arsvoTileUrl(guid, pageIndex, level, x, y, tileSize, overlap) + '&_ts=' + Date.now();
-        })
-      )
-    ).flat()
-  );
-
-  if (isStopped) throw new Error('stopped');
-  if (failed > total / 2) {
-    throw new Error(
-      `ЭЛАР: стр. ${pageIndex + 1} — ${failed}/${total} тайлов не загружены` +
-      (failed === total ? ' (возможно CORS-блокировка)' : '')
-    );
-  }
-
-  return canvas.toDataURL('image/jpeg', 0.92);
-}
-
-async function findTotalPagesARSVOTiled(guid, maxPages, progressCb) {
-  const { level, tileSize, overlap } = getArsvoTileParams();
-  if (!await tileExists(arsvoTileUrl(guid, 0, level, 0, 0, tileSize, overlap))) return 0;
-
-  let lo = 0, hi = 1;
-  while (hi < maxPages) {
-    progressCb?.(`ЭЛАР тайлы: разведка стр. ${hi + 1}…`);
-    if (!await tileExists(arsvoTileUrl(guid, hi, level, 0, 0, tileSize, overlap))) break;
-    lo = hi; hi = Math.min(hi * 4, maxPages);
-  }
-  if (isStopped) throw new Error('stopped');
-  if (hi >= maxPages && await tileExists(arsvoTileUrl(guid, maxPages - 1, level, 0, 0, tileSize, overlap)))
-    return maxPages;
-  while (lo < hi - 1) {
-    await waitIfPaused();
-    const mid = Math.floor((lo + hi) / 2);
-    progressCb?.(`ЭЛАР тайлы: уточнение стр. ${mid + 1}…`);
-    if (await tileExists(arsvoTileUrl(guid, mid, level, 0, 0, tileSize, overlap))) lo = mid; else hi = mid;
-  }
-  return lo + 1;
-}
-
-async function findTotalPagesARSVO(guid, maxPages, progressCb) {
-  const domCount = getArsvoTotalPagesFromDOM();
-  if (domCount) {
-    progressCb?.(`ЭЛАР: найдено ${domCount} стр. (из DOM)`);
-    log('ЭЛАР: число страниц из DOM:', domCount);
-    return domCount;
-  }
-
-  await waitIfPaused();
-
-  if (isElarSingleTileMode()) {
-    progressCb?.('ЭЛАР: однотайловый режим, поиск числа страниц…');
-    if (!await testImageWithRetry(elarSingleTileUrl(guid, 0))) return 0;
-
-    let lo = 0, hi = 1;
-    while (hi < maxPages) {
-      progressCb?.(`ЭЛАР: разведка стр. ${hi + 1}…`);
-      if (!await testImageWithRetry(elarSingleTileUrl(guid, hi))) break;
-      lo = hi; hi = Math.min(hi * 4, maxPages);
-    }
-    if (isStopped) throw new Error('stopped');
-    while (lo < hi - 1) {
-      await waitIfPaused();
-      const mid = Math.floor((lo + hi) / 2);
-      progressCb?.(`ЭЛАР: уточнение стр. ${mid + 1}…`);
-      if (await testImageWithRetry(elarSingleTileUrl(guid, mid))) lo = mid; else hi = mid;
-    }
-    return lo + 1;
-  }
-
-  progressCb?.('ЭЛАР: многотайловый режим, поиск числа страниц…');
-  return findTotalPagesARSVOTiled(guid, maxPages, progressCb);
-}
-
-// ── Яндекс Архив ──────────────────────────────────────────────────────────────
-
-function isYandexArchivePage() {
-  return /(^|\.)yandex\.ru$/i.test(location.hostname) && /\/archive\//i.test(location.pathname) ||
-         location.hostname === 'ya.ru' && /\/archive\//i.test(location.pathname);
-}
-
-function getYandexArchiveDocId() {
-  const fondM = location.pathname.match(
-    /fond[_/-]?(\d+)[^/]*\/opis[_/-]?(\d+)[^/]*\/(?:delo|unit|ed)[_/-]?(\d+)/i
-  );
-  if (fondM) return `f${fondM[1]}_o${fondM[2]}_d${fondM[3]}`;
-  const parts = location.pathname.split('/').filter(Boolean);
-  for (let i = parts.length - 1; i >= 0; i--) {
-    if (/^\d+$/.test(parts[i])) return parts[i];
-  }
-  const qId = new URLSearchParams(location.search).get('id') ||
-              new URLSearchParams(location.search).get('docId');
-  if (qId) return qId;
-  return 'doc_' + Date.now();
-}
-
-function getYandexPageUrl(pageNumber) {
-  const base = location.href.replace(/[?#].*$/, '');
-  const replaced = base.replace(/\/\d+\/?$/, '/' + pageNumber);
-  return replaced !== base ? replaced : base.replace(/\/?$/, '/' + pageNumber);
-}
+// ── Общие DOM-хелперы просмотрщиков (используются режимом ЦГА Москвы) ──────────────────────────────────────────────────────────────
 
 function looksLikeHtmlBytes(bytes) {
   if (!bytes || !bytes.length) return false;
@@ -1112,7 +768,7 @@ function looksLikeHtmlBytes(bytes) {
   return /^[\s\uFEFF]*<!doctype html|^[\s\uFEFF]*<html|^[\s\uFEFF]*<head|^[\s\uFEFF]*<body/i.test(sample);
 }
 
-function isBlockedYandexAsset(url) {
+function isBlockedImageAsset(url) {
   const blocked = [
     /captcha/i, /og-image/i, /favicon/i, /logo/i,
     /sprite/i, /avatar/i, /thumbnail/i, /preview/i,
@@ -1121,8 +777,8 @@ function isBlockedYandexAsset(url) {
   return blocked.some(re => re.test(url));
 }
 
-function isAllowedYandexCandidate(url) {
-  if (!url || isBlockedYandexAsset(url)) return false;
+function isAllowedImageCandidate(url) {
+  if (!url || isBlockedImageAsset(url)) return false;
   if (/\.js($|[?#])/i.test(url))  return false;
   if (/\.css($|[?#])/i.test(url)) return false;
   if (/\/_next\//i.test(url))     return false;
@@ -1135,61 +791,19 @@ function isAllowedYandexCandidate(url) {
   return false;
 }
 
-function scoreYandexUrl(url, source) {
-  if (!isAllowedYandexCandidate(url)) return -100000;
+function scoreImageUrl(url, source) {
+  if (!isAllowedImageCandidate(url)) return -100000;
   let score = 0;
   if (/[?&]type=original([&#]|$)/i.test(url))  score += 1200;
   if (/[?&]type=thumb([&#]|$)/i.test(url))      score -= 1200;
   if (/\/archive\/api\/image/i.test(url))        score +=  800;
   if (/\/archive\/catalog\//i.test(url))         score +=  600;
-  if (/avatars\.mds\.yandex/i.test(url))         score +=  400;
-  if (/storage\.yandexcloud/i.test(url))         score +=  400;
   if (/\/thumb/i.test(url))                      score -=  600;
   if (/(thumbnail|preview|small)/i.test(url))    score -=  700;
   if (/\.(jpg|jpeg|png|webp|jp2|tif|tiff)($|[?#])/i.test(url)) score += 100;
   if (source === 'json' || source === 'script')  score +=  260;
   if (source === 'img')                          score +=   40;
   return score;
-}
-
-function extractBestYandexImageFromHtml(html, pageUrl) {
-  const base = pageUrl || location.href;
-  const candidates = [];
-  const seen = new Set();
-
-  function push(rawUrl, source) {
-    if (!rawUrl || typeof rawUrl !== 'string') return;
-    const clean = rawUrl
-      .replace(/\\//g, '/').replace(/\u002F/gi, '/')
-      .replace(/\u003A/gi, ':').replace(/\u0026/gi, '&').trim();
-    let absolute;
-    try { absolute = new URL(clean, base).href; } catch { return; }
-    if (seen.has(absolute)) return;
-    seen.add(absolute);
-    const score = scoreYandexUrl(absolute, source);
-    if (score > -1000) candidates.push({ url: absolute, score });
-  }
-
-  let m;
-
-  const reOrigAbs = /https?:\?\/\?\/[^"'<>\\s]*\/archive\/api\/image\?[^"'<>\\s]*type=original[^"'<>\\s]*/gi;
-  while ((m = reOrigAbs.exec(html)) !== null) push(m[0], 'script');
-
-  const reOrigRel = /(["'])(\/archive\/api\/image\?[^"']*type=original[^"']*)/gi;
-  while ((m = reOrigRel.exec(html)) !== null) push(m[2], 'script');
-
-  const reCatalog = /(["'])(\/archive\/catalog\/[^"']+\.(?:jpg|jpeg|png|webp|jp2|tif|tiff)[^"']*)/gi;
-  while ((m = reCatalog.exec(html)) !== null) push(m[2], 'script');
-
-  const reNamed = /(?:imageUrl|originalUrl|downloadUrl|contentUrl|resourceUrl)\s*[:=]\s*["']([^"']+)["']/gi;
-  while ((m = reNamed.exec(html)) !== null) push(m[1], 'script');
-
-  const reGeneric = /(https?:\?\/\?\/[^"'<>\\s]*\.(?:jpg|jpeg|png|webp|jp2|tif|tiff)(?:[?#][^"'<>\\s]*)?)/gi;
-  while ((m = reGeneric.exec(html)) !== null) push(m[1], 'img');
-
-  candidates.sort((a, b) => b.score - a.score);
-  log('Yandex top candidates:', candidates.slice(0, 3).map(c => `${c.score}: ${c.url.slice(0, 80)}`));
-  return candidates.length ? candidates[0].url : null;
 }
 
 function extractBestImageFromLiveDom() {
@@ -1200,9 +814,9 @@ function extractBestImageFromLiveDom() {
     if (!rawUrl) return;
     let url;
     try { url = new URL(rawUrl, location.href).href; } catch { return; }
-    if (seen.has(url) || !isAllowedYandexCandidate(url)) return;
+    if (seen.has(url) || !isAllowedImageCandidate(url)) return;
     seen.add(url);
-    candidates.push({ url, score: scoreYandexUrl(url, source) + (width > 400 && height > 400 ? 300 : 0) });
+    candidates.push({ url, score: scoreImageUrl(url, source) + (width > 400 && height > 400 ? 300 : 0) });
   }
 
   for (const img of document.images) {
@@ -1255,7 +869,7 @@ function extractBestImageFromLiveDom() {
   return candidates.length ? { url: candidates[0].url, isCanvas: false } : null;
 }
 
-function getYandexArchiveTotalPages() {
+function getDomViewerTotalPages() {
   for (const node of document.querySelectorAll('[class*="ShortPagination"], [class*="Pagination"]')) {
     const text = (node.textContent || '').replace(/\s+/g, ' ').trim();
     const m = text.match(/(\d{1,5})\s*\/\s*(\d{1,5})/);
@@ -1267,7 +881,7 @@ function getYandexArchiveTotalPages() {
   return null;
 }
 
-function getYandexArchiveCurrentPage() {
+function getDomViewerCurrentPage() {
   for (const input of document.querySelectorAll('input')) {
     const val = (input.value || '').trim();
     if (!/^\d{1,5}$/.test(val)) continue;
@@ -1284,47 +898,11 @@ function getYandexArchiveCurrentPage() {
   return 1;
 }
 
-function collectYandexPageImageUrls() {
-  const result = [];
-  const seen   = new Set();
-  for (const img of document.querySelectorAll('img')) {
-    const src = img.getAttribute('src') || img.src || '';
-    if (!src || src.startsWith('data:') || src.startsWith('blob:') || seen.has(src)) continue;
-    const w = img.naturalWidth  || img.width  || 0;
-    const h = img.naturalHeight || img.height || 0;
-    const isDocSize = w >= 300 && h >= 400;
-    const isYaCDN   = /avatars\.mds\.yandex|storage\.yandexcloud|\/archive\//.test(src);
-    if (isDocSize || isYaCDN) { seen.add(src); result.push({ url: src, w, h }); }
-  }
-  return result.sort((a, b) => (b.w * b.h) - (a.w * a.h));
-}
-
 // ── ЦГА Москвы / МНА ─────────────────────────────────────────────────────────
 
 function isCgamosPage() {
   return ['cgamos.ru', 'www.cgamos.ru', 'mos-nha.ru', 'www.mos-nha.ru']
     .includes(location.hostname);
-}
-
-function getCgamosViewerType() {
-  if (
-    document.querySelector('img[src*="ImageFile.ashx"]') ||
-    document.querySelector('img[src*="ImageFilePart.ashx"]')
-  ) return 'arsvo';
-  return 'dom';
-}
-
-function getCgamosGuid() {
-  const GUID_RE = /[?&][Ii]d=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-  for (const sel of ['img[src*="ImageFile.ashx"]', 'img[src*="ImageFilePart.ashx"]',
-                     'input[type="hidden"][id*="fileId"]', 'input[type="hidden"][id*="FileId"]']) {
-    const el = document.querySelector(sel);
-    if (!el) continue;
-    const src = el.getAttribute('src') || el.value || '';
-    const m   = src.match(GUID_RE) || src.match(/^[0-9a-f-]{36}$/i);
-    if (m) return m[1] || m[0];
-  }
-  return null;
 }
 
 function getCgamosDocId() {
@@ -1353,20 +931,6 @@ function collectCgamosPageImageUrls() {
     }
   }
   return result;
-}
-
-function getCgamosCurrentPage() {
-  const tb = document.querySelector('input[id*="_tbCurrentPage"]');
-  if (tb) {
-    const n = parseInt(tb.value);
-    if (!isNaN(n) && n > 0) return n;
-  }
-  const tileImg = document.querySelector('img[src*="ImageFile.ashx"][src*="page="]');
-  if (tileImg) {
-    const m = (tileImg.getAttribute('src') || '').match(/[?&]page=(\d+)/);
-    if (m) return parseInt(m[1]) + 1;
-  }
-  return 1;
 }
 
 // ── ЦГА Москвы — SPA-вьювер ───────────────────────────────────────────────────
@@ -1794,13 +1358,15 @@ async function generatePDFKaisa(overrideFrom = null, overrideTo = null) {
 // ── Универсальный определитель адаптера ──────────────────────────────────────
 
 function getAdapterInfo() {
+  // Адаптеры отдельных сервисов (adapters/*.js): Яндекс.Архив, Госкаталог, Президентская библиотека
+  for (const site of RAD_SITE_ADAPTERS) {
+    if (!site.matches()) continue;
+    const info = site.info();
+    return info ? Object.assign({ type: site.type }, info) : null;
+  }
   if (isKaisaPage()) {
     const unitId = getKaisaDocId();
     return { type: 'kaisa', unitId };
-  }
-  if (isYandexArchivePage()) {
-    const unitId = getYandexArchiveDocId();
-    return { type: 'yandex', unitId };
   }
   if (isCgamosSpaPage()) {
     const unitId = getCgamosDocId();
@@ -1808,28 +1374,17 @@ function getAdapterInfo() {
     return { type: 'cgamos-spa', unitId, total };
   }
   if (isCgamosPage()) {
-    const vType  = getCgamosViewerType();
     const unitId = getCgamosDocId();
-    if (vType === 'arsvo') {
-      const guid = getCgamosGuid();
-      if (!guid) return null;
-      return { type: 'cgamos-arsvo', unitId, guid };
-    }
     return unitId ? { type: 'cgamos-dom', unitId } : null;
   }
   if (isVrrPage()) {
     const unitId = getVrrUnitId();
     return unitId ? { type: 'vrr', unitId } : null;
   }
-  if (isArsvoPage()) {
-    const guid   = getArsvoGuid();
-    if (!guid) return null;
-    const unitId = getArsvoUnitId() || guid.replace(/-/g, '').slice(0, 12);
-    return { type: 'arsvo', unitId, guid };
-  }
   const unitId = getUnitId();
   return unitId ? { type: 'yar', unitId } : null;
 }
+
 
 // ── Определение номера архива ─────────────────────────────────────────────────
 
@@ -2604,134 +2159,14 @@ async function generatePDFVRR(overrideFrom = null, overrideTo = null) {
   }
 }
 
-// ── Генерация PDF — ЭЛАР ──────────────────────────────────────────────────────
+// ── Генерация PDF — ЦГА Москвы (DOM-просмотрщик) ─────────────────────────────────────────────
 
-async function generatePDFARSVO(overrideFrom = null, overrideTo = null) {
+async function generatePDFCgamosDom(overrideFrom = null, overrideTo = null) {
   if (isRunning) return;
   isRunning = true; isPaused = false; isStopped = false;
 
   const cfg    = await ensureSettings();
-  const guid   = getArsvoGuid();
-  const unitId = getArsvoUnitId() || (guid ? guid.replace(/-/g, '').slice(0, 12) : null);
-
-  if (!guid) {
-    sendDone('PDF: не удалось определить идентификатор документа ЭЛАР');
-    isRunning = false; setIcon('inactive'); return;
-  }
-
-  throttle.configure(cfg.delayMs, cfg.adaptiveSpeed);
-  throttle.reset();
-  setIcon('active');
-
-  const pdfSession = createPDFStreamSession(cur => {
-    if (cur % 10 === 0) sendStatus(`PDF/ЭЛАР: загружено ${cur} стр…`);
-  });
-
-  try {
-    sendStatus('PDF/ЭЛАР: определение количества страниц…');
-    const totalPages = await findTotalPagesARSVO(guid, cfg.maxPages, t => sendStatus(`PDF: ${t}`));
-
-    if (!totalPages) { sendDone('PDF/ЭЛАР: страницы не найдены'); return; }
-
-    const titleRaw = getTitleFromPage();
-    const filename  = `${sanitizeForFilename(titleRaw)}_unit_${unitId}.pdf`;
-
-    const from = overrideFrom != null ? overrideFrom : 1;
-    const to   = overrideTo   != null ? Math.min(overrideTo, totalPages) : totalPages;
-    const total = to - from + 1;
-
-    if (total > PDF_PAGE_HARD_LIMIT) {
-      sendDone(`PDF: слишком много страниц (${total}). Максимум ${PDF_PAGE_HARD_LIMIT}.`);
-      return;
-    }
-
-    const failedNums = new Set();
-
-    for (let p = from; p <= to; p++) {
-      await waitIfPaused();
-      sendProgress(p - from + 1, total);
-      sendStatus(`PDF/ЭЛАР: страница ${p} / ${totalPages}` +
-        (cfg.adaptiveSpeed ? ` (${throttle.delay} мс)` : ''));
-
-      let bytes = await imgCacheGet(unitId, p);
-      if (bytes) {
-        throttle.onSuccess();
-      } else if (isElarSingleTileMode()) {
-        try {
-          const res = await fetch(elarSingleTileUrl(guid, p - 1));
-          if (res.ok) {
-            bytes = new Uint8Array(await res.arrayBuffer());
-            imgCachePut(unitId, p, bytes);
-            throttle.onSuccess();
-          } else {
-            throttle.onRateLimit(res.status);
-            failedNums.add(p);
-          }
-        } catch (e) {
-          log('PDF/ЭЛАР fetch error p' + p, e);
-          failedNums.add(p);
-        }
-      } else {
-        try {
-          const dataUrl = await stitchArsvoPageOnCanvas(guid, p - 1,
-            t => sendStatus(`PDF/ЭЛАР: ${t}`));
-          if (dataUrl) {
-            bytes = dataUrlToBytes(dataUrl);
-            imgCachePut(unitId, p, bytes);
-            throttle.onSuccess();
-          } else { failedNums.add(p); }
-        } catch (e) {
-          if (e.message === 'stopped') throw e;
-          log('PDF/ЭЛАР stitch error p' + p, e);
-          failedNums.add(p);
-        }
-      }
-
-      if (bytes) {
-        const { w, h, cs } = parseJpegHeader(bytes);
-        if (w > 0 && h > 0) pdfSession.addPage(bytes, w, h, cs);
-        else log('parseJpegHeader: skipping page with invalid dimensions');
-      }
-      await sleep(throttle.delay);
-    }
-
-    if (pdfSession.pageCount === 0) { sendDone('PDF/ЭЛАР: нет данных для сборки'); return; }
-
-    sendStatus(`PDF: сборка ${pdfSession.pageCount} страниц…`);
-    const pdfBytes = await pdfSession.finish();
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href = url; a.download = filename; a.style.display = 'none';
-    document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 60_000);
-    _pdfCacheUnit = unitId; imgCacheClear(unitId).catch(() => {});
-
-    const failNote = failedNums.size ? ` (пропущено: ${failedNums.size})` : '';
-    sendDone(`PDF готов: ${pdfSession.pageCount} стр.${failNote}`,
-      { isPDF: true, failedCount: failedNums.size });
-
-    saveHistory({ unit: unitId, title: titleRaw || `Документ ${unitId}`,
-      pages: pdfSession.pageCount, timestamp: Date.now(), url: location.href, format: 'pdf' });
-
-  } catch (e) {
-    pdfSession.abort();
-    if (e.message === 'stopped') sendDone('PDF: остановлено');
-    else { console.error('[RAD] generatePDFЭЛАР:', e); sendDone('PDF: ошибка — ' + e.message); }
-  } finally {
-    _clearPDFCache();
-    _cleanupAfterDownload();
-  }
-}
-
-// ── Генерация PDF — Яндекс Архив ─────────────────────────────────────────────
-
-async function generatePDFYandex(overrideFrom = null, overrideTo = null) {
-  if (isRunning) return;
-  isRunning = true; isPaused = false; isStopped = false;
-
-  const cfg    = await ensureSettings();
-  const docId  = getYandexArchiveDocId();
+  const docId  = getCgamosDocId();
   const titleRaw = getTitleFromPage();
 
   throttle.configure(cfg.delayMs, cfg.adaptiveSpeed);
@@ -2739,12 +2174,12 @@ async function generatePDFYandex(overrideFrom = null, overrideTo = null) {
   setIcon('active');
 
   const pdfSession = createPDFStreamSession(cur => {
-    if (cur % 10 === 0) sendStatus(`PDF/Яндекс: загружено ${cur} стр…`);
+    if (cur % 10 === 0) sendStatus(`PDF/ЦГА: загружено ${cur} стр…`);
   });
 
   try {
-    sendStatus('Яндекс Архив: определение числа страниц…');
-    const totalDetected = getYandexArchiveTotalPages();
+    sendStatus('ЦГА Москвы: определение числа страниц…');
+    const totalDetected = getDomViewerTotalPages();
 
     if (!totalDetected) {
       sendDone('PDF: не удалось определить число страниц. Откройте документ и повторите.');
@@ -2766,16 +2201,16 @@ async function generatePDFYandex(overrideFrom = null, overrideTo = null) {
     for (let p = from; p <= to; p++) {
       await waitIfPaused();
       sendProgress(p - from + 1, total);
-      sendStatus(`PDF/Яндекс: переход к стр. ${p} / ${to}…`);
+      sendStatus(`PDF/ЦГА: переход к стр. ${p} / ${to}…`);
 
       let bytes = await imgCacheGet(docId, p);
       if (!bytes) {
         try {
-          if (getYandexArchiveCurrentPage() !== p) {
-            if (navigateYandexToPage(p)) await sleep(800);
+          if (getDomViewerCurrentPage() !== p) {
+            if (navigateDomViewerToPage(p)) await sleep(800);
           }
-          sendStatus(`PDF/Яндекс: ожидание скана стр. ${p}…`);
-          const imgUrl = await waitForYandexPageRender(p, 25000);
+          sendStatus(`PDF/ЦГА: ожидание скана стр. ${p}…`);
+          const imgUrl = await waitForDomViewerRender(p, 25000);
 
           if (imgUrl.startsWith('data:')) {
             bytes = dataUrlToBytes(imgUrl);
@@ -2794,8 +2229,8 @@ async function generatePDFYandex(overrideFrom = null, overrideTo = null) {
           }
         } catch (e) {
           if (e.message === 'stopped') throw e;
-          log('PDF/Yandex error p' + p, e);
-          sendStatus(`PDF/Яндекс: пропуск стр. ${p} — ${e.message}`);
+          log('PDF/CGA error p' + p, e);
+          sendStatus(`PDF/ЦГА: пропуск стр. ${p} — ${e.message}`);
           throttle.onRateLimit(0);
           failedNums.add(p);
         }
@@ -2809,7 +2244,7 @@ async function generatePDFYandex(overrideFrom = null, overrideTo = null) {
       await sleep(Math.max(throttle.delay, 400));
     }
 
-    if (pdfSession.pageCount === 0) { sendDone('PDF/Яндекс: нет данных для сборки'); return; }
+    if (pdfSession.pageCount === 0) { sendDone('PDF/ЦГА: нет данных для сборки'); return; }
 
     sendStatus(`PDF: сборка ${pdfSession.pageCount} страниц…`);
     const pdfBytes = await pdfSession.finish();
@@ -2831,98 +2266,10 @@ async function generatePDFYandex(overrideFrom = null, overrideTo = null) {
   } catch (e) {
     pdfSession.abort();
     if (e.message === 'stopped') sendDone('PDF: остановлено');
-    else { console.error('[RAD] generatePDFYandex:', e); sendDone('PDF: ошибка — ' + e.message); }
+    else { console.error('[RAD] generatePDFCgamosDom:', e); sendDone('PDF: ошибка — ' + e.message); }
   } finally {
     _clearPDFCache();
     _cleanupAfterDownload();
-  }
-}
-
-// ── Генерация PDF — ЦГА Москвы (ЭЛАР-вьювер) ─────────────────────────────────
-
-async function generatePDFCgamosArsvo(guid, unitId, overrideFrom, overrideTo) {
-  const cfg = await ensureSettings();
-
-  const pdfSession = createPDFStreamSession(cur => {
-    if (cur % 10 === 0) sendStatus(`PDF/ЦГА: загружено ${cur} стр…`);
-  });
-
-  try {
-    sendStatus('ЦГА Москвы: определение количества страниц…');
-    const totalPages = await findTotalPagesARSVO(guid, cfg.maxPages, t => sendStatus(`ЦГА: ${t}`));
-    if (!totalPages) { sendDone('PDF/ЦГА: страницы не найдены'); return; }
-
-    const titleRaw = getTitleFromPage();
-    const filename  = `${sanitizeForFilename(titleRaw)}_${unitId}.pdf`;
-    const from  = overrideFrom ?? 1;
-    const to    = overrideTo   != null ? Math.min(overrideTo, totalPages) : totalPages;
-    const total = to - from + 1;
-
-    if (total > PDF_PAGE_HARD_LIMIT) {
-      sendDone(`PDF: слишком много страниц (${total}). Максимум ${PDF_PAGE_HARD_LIMIT}.`);
-      return;
-    }
-
-    const failedNums = new Set();
-
-    for (let p = from; p <= to; p++) {
-      await waitIfPaused();
-      sendProgress(p - from + 1, total);
-      sendStatus(`PDF/ЦГА: страница ${p} / ${totalPages}`);
-
-      let bytes = await imgCacheGet(unitId, p);
-      if (!bytes) {
-        if (isElarSingleTileMode()) {
-          try {
-            const res = await fetch(elarSingleTileUrl(guid, p - 1));
-            if (res.ok) {
-              bytes = new Uint8Array(await res.arrayBuffer());
-              imgCachePut(unitId, p, bytes);
-              throttle.onSuccess();
-            } else { throttle.onRateLimit(res.status); failedNums.add(p); }
-          } catch (e) { log('PDF/ЦГА fetch error p' + p, e); failedNums.add(p); }
-        } else {
-          try {
-            const res = await fetch(arsvoImageUrl(guid, p - 1));
-            if (res.ok) {
-              bytes = new Uint8Array(await res.arrayBuffer());
-              imgCachePut(unitId, p, bytes);
-              throttle.onSuccess();
-            } else { throttle.onRateLimit(res.status); failedNums.add(p); }
-          } catch (e) { log('PDF/ЦГА fetch error p' + p, e); failedNums.add(p); }
-        }
-      }
-
-      if (bytes) {
-        const { w, h, cs } = parseJpegHeader(bytes);
-        if (w > 0 && h > 0) pdfSession.addPage(bytes, w, h, cs);
-        else log('parseJpegHeader: skipping page with invalid dimensions');
-      }
-      await sleep(throttle.delay);
-    }
-
-    if (pdfSession.pageCount === 0) { sendDone('PDF/ЦГА: нет данных для сборки'); return; }
-
-    sendStatus(`PDF: сборка ${pdfSession.pageCount} страниц…`);
-    const pdfBytes = await pdfSession.finish();
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href = url; a.download = filename; a.style.display = 'none';
-    document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 60_000);
-    _pdfCacheUnit = unitId; imgCacheClear(unitId).catch(() => {});
-
-    const failNote = failedNums.size ? ` (пропущено: ${failedNums.size})` : '';
-    sendDone(`PDF готов: ${pdfSession.pageCount} стр.${failNote}`,
-      { isPDF: true, failedCount: failedNums.size });
-    saveHistory({ unit: unitId, title: titleRaw || `Документ ${unitId}`,
-      pages: pdfSession.pageCount, timestamp: Date.now(), url: location.href, format: 'pdf' });
-
-  } catch (e) {
-    pdfSession.abort();
-    if (e.message === 'stopped') sendDone('PDF: остановлено');
-    else { console.error('[RAD] generatePDFCgamosArsvo:', e); sendDone('PDF: ошибка — ' + e.message); }
   }
 }
 
@@ -3357,131 +2704,9 @@ async function downloadAllVRR(overrideFrom = null, overrideTo = null) {
   }
 }
 
-// ── Скачать весь документ — ЭЛАР ─────────────────────────────────────────────
+// ── SPA-навигация DOM-просмотрщика ──────────────────────────────────────────────
 
-async function downloadAllARSVO(overrideFrom = null, overrideTo = null) {
-  if (isRunning) return;
-  isRunning = true; isPaused = false; isStopped = false;
-
-  const cfg    = await ensureSettings();
-  const guid   = getArsvoGuid();
-  const unitId = getArsvoUnitId() || (guid ? guid.replace(/-/g, '').slice(0, 12) : null);
-
-  if (!guid) {
-    sendDone('Не удалось определить идентификатор документа ЭЛАР');
-    isRunning = false; setIcon('inactive'); return;
-  }
-
-  throttle.configure(cfg.delayMs, cfg.adaptiveSpeed);
-  throttle.reset();
-  dlSemaphore.setLimit(cfg.concurrentDownloads ?? DEFAULTS.concurrentDownloads);
-  setIcon('active');
-
-  try {
-    const titleRaw   = getTitleFromPage();
-    const folderName = `${sanitizeForFilename(titleRaw)}_unit_${unitId}`;
-
-    let totalPages, pFrom, isResuming = false;
-
-    if (overrideFrom === null) {
-      const saved = await getResumeState(unitId);
-      if (saved?.lastPage && saved?.totalPages) {
-        isResuming = true;
-        pFrom      = saved.lastPage + 1;
-        totalPages = saved.totalPages;
-        const ageMin = Math.round((Date.now() - (saved.savedAt ?? 0)) / 60000);
-        sendStatus(`Продолжение с стр. ${pFrom} / ${totalPages} (${ageMin} мин. назад)…`);
-        await sleep(1200);
-      }
-    }
-
-    if (!isResuming) {
-      sendStatus('ЭЛАР: определение количества страниц…');
-      totalPages = await findTotalPagesARSVO(guid, cfg.maxPages, t => sendStatus(t));
-
-      if (!totalPages) {
-        sendDone('Страницы не найдены'); clearResumeState(unitId); return;
-      }
-
-      pFrom = overrideFrom != null ? overrideFrom : 1;
-      if (overrideTo != null) totalPages = Math.min(overrideTo, totalPages);
-
-      sendStatus(cfg.createFolders ? `Папка: ${folderName}` : 'Файлы в корне загрузок');
-      if (cfg.createFolders) {
-        downloadMetadata(folderName, unitId, totalPages, titleRaw, null).catch(e => log('meta:', e));
-      }
-    }
-
-    const padWidth    = String(totalPages).length || 3;
-    const failedPages = [];
-
-    for (let p = pFrom; p <= totalPages; p++) {
-      await waitIfPaused();
-      sendProgress(p - pFrom + 1, totalPages - pFrom + 1);
-      sendStatus(`Скачивание ${p} / ${totalPages}` +
-        (cfg.adaptiveSpeed ? ` (${throttle.delay} мс)` : ''));
-
-      const filename = cfg.createFolders
-        ? `${folderName}/${pad(p, padWidth)}.jpg`
-        : `unit_${unitId}_p${pad(p, padWidth)}.jpg`;
-
-      if (isElarSingleTileMode()) {
-        const success = await downloadWithSemaphore(elarSingleTileUrl(guid, p - 1), filename);
-        if (!success) {
-          failedPages.push(p);
-          if (cfg.adaptiveSpeed) throttle.onRateLimit(0);
-        } else {
-          throttle.onSuccess();
-        }
-      } else {
-        sendStatus(`ЭЛАР: сшивка стр. ${p} / ${totalPages}…`);
-        try {
-          const dataUrl = await stitchArsvoPageOnCanvas(guid, p - 1, t => sendStatus(t));
-          if (dataUrl) {
-            chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: dataUrl, filename });
-            throttle.onSuccess();
-            await sleep(400);
-          } else {
-            failedPages.push(p);
-            if (cfg.adaptiveSpeed) throttle.onRateLimit(0);
-          }
-        } catch (e) {
-          if (e.message === 'stopped') throw e;
-          log('ЭЛАР stitch error p' + p, e); failedPages.push(p);
-          if (cfg.adaptiveSpeed) throttle.onRateLimit(0);
-        }
-      }
-
-      if (p % 10 === 0) {
-        saveResumeState(unitId, { lastPage: p, totalPages, folderName, fromPage: pFrom });
-      }
-
-      await sleep(throttle.delay);
-    }
-
-    if (cfg.createFolders && failedPages.length > 0) downloadErrorLog(folderName, failedPages);
-    clearResumeState(unitId);
-
-    const failedNote = failedPages.length ? ` (пропущено: ${failedPages.length})` : '';
-    sendDone(`Готово: ${totalPages - pFrom + 1 - failedPages.length} стр.${failedNote}`,
-      { failedCount: failedPages.length });
-
-    saveHistory({ unit: unitId, title: titleRaw || `Документ ${unitId}`,
-      pages: totalPages - pFrom + 1 - failedPages.length,
-      timestamp: Date.now(), url: location.href, format: 'jpg' });
-
-  } catch (e) {
-    if (e.message === 'stopped') sendDone('Остановлено');
-    else { console.error('[RAD] downloadAllЭЛАР:', e); sendDone('Ошибка: ' + e.message); }
-  } finally {
-    _clearPDFCache();
-    _cleanupAfterDownload();
-  }
-}
-
-// ── Яндекс Архив: SPA-навигация ──────────────────────────────────────────────
-
-function getYandexPagerInput() {
+function getDomViewerPagerInput() {
   for (const inp of document.querySelectorAll('input')) {
     const val = (inp.value || '').trim();
     if (!/^\d{1,5}$/.test(val)) continue;
@@ -3493,8 +2718,8 @@ function getYandexPagerInput() {
   return null;
 }
 
-function navigateYandexToPage(pageNumber) {
-  const inp = getYandexPagerInput();
+function navigateDomViewerToPage(pageNumber) {
+  const inp = getDomViewerPagerInput();
   if (!inp) return false;
   inp.focus();
   inp.value = String(pageNumber);
@@ -3506,14 +2731,14 @@ function navigateYandexToPage(pageNumber) {
   return true;
 }
 
-async function waitForYandexPageRender(targetPage, timeoutMs = 25000) {
+async function waitForDomViewerRender(targetPage, timeoutMs = 25000) {
   const MIN_CANVAS_BYTES = 8000;
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < timeoutMs) {
     if (isStopped) throw new Error('stopped');
 
-    const pagerOk = getYandexArchiveCurrentPage() === targetPage;
+    const pagerOk = getDomViewerCurrentPage() === targetPage;
 
     if (pagerOk) {
       let bestUrl = null;
@@ -3532,101 +2757,14 @@ async function waitForYandexPageRender(targetPage, timeoutMs = 25000) {
       if (bestUrl) return bestUrl;
 
       const domResult = extractBestImageFromLiveDom();
-      if (domResult?.url && !domResult.isCanvas && isAllowedYandexCandidate(domResult.url)) {
+      if (domResult?.url && !domResult.isCanvas && isAllowedImageCandidate(domResult.url)) {
         return domResult.url;
       }
     }
 
     await sleep(400);
   }
-  throw new Error(`Яндекс Архив: тайм-аут ожидания страницы ${targetPage}`);
-}
-
-// ── Скачать весь документ — Яндекс Архив ─────────────────────────────────────
-
-async function downloadAllYandex(overrideFrom = null, overrideTo = null) {
-  if (isRunning) return;
-  isRunning = true; isPaused = false; isStopped = false;
-
-  const cfg      = await ensureSettings();
-  const docId    = getYandexArchiveDocId();
-  const titleRaw = getTitleFromPage();
-  const folderName = `${sanitizeForFilename(titleRaw || 'ya_archive')}_${docId}`;
-
-  throttle.configure(cfg.delayMs, cfg.adaptiveSpeed);
-  throttle.reset();
-  dlSemaphore.setLimit(1);
-  setIcon('active');
-
-  try {
-    sendStatus('Яндекс Архив: определение числа страниц…');
-    const totalDetected = getYandexArchiveTotalPages();
-
-    if (!totalDetected) {
-      sendDone('Яндекс Архив: не удалось определить число страниц. Откройте документ и повторите.');
-      return;
-    }
-
-    const from  = Math.max(1, overrideFrom ?? 1);
-    const to    = Math.min(totalDetected, overrideTo ?? totalDetected);
-    const total = to - from + 1;
-    const padWidth = String(totalDetected).length || 3;
-    const failedPages = [];
-
-    sendStatus(cfg.createFolders ? `Папка: ${folderName}` : 'Файлы в корне загрузок');
-    if (cfg.createFolders) {
-      downloadMetadata(folderName, docId, totalDetected, titleRaw, null).catch(() => {});
-    }
-
-    for (let p = from; p <= to; p++) {
-      await waitIfPaused();
-      sendProgress(p - from + 1, total);
-      sendStatus(`Яндекс Архив: переход к стр. ${p} / ${to}…`);
-
-      try {
-        if (getYandexArchiveCurrentPage() !== p) {
-          if (!navigateYandexToPage(p)) {
-            sendStatus(`Яндекс Архив: пагинатор не найден (стр. ${p})`);
-            failedPages.push(p); continue;
-          }
-          await sleep(800);
-        }
-
-        sendStatus(`Яндекс Архив: ожидание скана стр. ${p}…`);
-        const imageUrl = await waitForYandexPageRender(p, 25000);
-
-        const filename = cfg.createFolders
-          ? `${folderName}/${pad(p, padWidth)}.jpg`
-          : `ya_${docId}_p${pad(p, padWidth)}.jpg`;
-
-        chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: imageUrl, filename });
-        throttle.onSuccess();
-      } catch (e) {
-        if (e.message === 'stopped') throw e;
-        log('Yandex page error p' + p, e);
-        sendStatus(`Яндекс Архив: ошибка стр. ${p} — ${e.message}`);
-        if (cfg.adaptiveSpeed) throttle.onRateLimit(0);
-        failedPages.push(p);
-      }
-
-      await sleep(Math.max(throttle.delay, 500));
-    }
-
-    if (cfg.createFolders && failedPages.length > 0) downloadErrorLog(folderName, failedPages);
-
-    const failedNote = failedPages.length ? ` (пропущено: ${failedPages.length})` : '';
-    sendDone(`Готово: ${total - failedPages.length} стр.${failedNote}`, { failedCount: failedPages.length });
-
-    saveHistory({ unit: docId, title: titleRaw || `Документ ${docId}`,
-      pages: total - failedPages.length, timestamp: Date.now(), url: location.href, format: 'jpg' });
-
-  } catch (e) {
-    if (e.message === 'stopped') sendDone('Остановлено');
-    else { console.error('[RAD] downloadAllYandex:', e); sendDone('Ошибка: ' + e.message); }
-  } finally {
-    _clearPDFCache();
-    _cleanupAfterDownload();
-  }
+  throw new Error(`ЦГА Москвы: тайм-аут ожидания страницы ${targetPage}`);
 }
 
 // ── Скачать весь документ — ЦГА Москвы ───────────────────────────────────────
@@ -3636,7 +2774,6 @@ async function downloadAllCgamos(overrideFrom = null, overrideTo = null) {
   isRunning = true; isPaused = false; isStopped = false;
 
   const cfg      = await ensureSettings();
-  const vType    = getCgamosViewerType();
   const docId    = getCgamosDocId();
   const titleRaw = getTitleFromPage();
   const folderName = `${sanitizeForFilename(titleRaw || 'cgamos')}_${docId}`;
@@ -3647,104 +2784,51 @@ async function downloadAllCgamos(overrideFrom = null, overrideTo = null) {
   setIcon('active');
 
   try {
-    if (vType === 'arsvo') {
-      const guid = getCgamosGuid();
-      if (!guid) { sendDone('ЦГА: не удалось определить идентификатор документа'); return; }
+    sendStatus('ЦГА Москвы: сбор изображений со страницы…');
+    const pageImgs = collectCgamosPageImageUrls();
 
-      sendStatus('ЦГА Москвы: определение количества страниц…');
-      let totalPages = await findTotalPagesARSVO(guid, cfg.maxPages, t => sendStatus(`ЦГА: ${t}`));
-      if (!totalPages) { sendDone('ЦГА: страницы не найдены'); return; }
-
-      const pFrom = overrideFrom ?? 1;
-      if (overrideTo) totalPages = Math.min(overrideTo, totalPages);
-
-      sendStatus(cfg.createFolders ? `Папка: ${folderName}` : 'Файлы в корне загрузок');
-      if (cfg.createFolders) {
-        downloadMetadata(folderName, docId, totalPages, titleRaw, null).catch(() => {});
-      }
-
-      const padWidth    = String(totalPages).length || 3;
-      const failedPages = [];
-
-      for (let p = pFrom; p <= totalPages; p++) {
-        await waitIfPaused();
-        sendProgress(p - pFrom + 1, totalPages - pFrom + 1);
-        sendStatus(`ЦГА Москвы: скачивание стр. ${p} / ${totalPages}`);
-
-        const filename = cfg.createFolders
-          ? `${folderName}/${pad(p, padWidth)}.jpg`
-          : `cgamos_${docId}_p${pad(p, padWidth)}.jpg`;
-
-        const success = await downloadWithSemaphore(arsvoImageUrl(guid, p - 1), filename);
-        if (!success) {
-          failedPages.push(p);
-          if (cfg.adaptiveSpeed) throttle.onRateLimit(0);
-        } else {
-          throttle.onSuccess();
-        }
-
-        if (p % 10 === 0) saveResumeState(docId, { lastPage: p, totalPages, folderName, fromPage: pFrom });
-        await sleep(throttle.delay);
-      }
-
-      if (cfg.createFolders && failedPages.length > 0) downloadErrorLog(folderName, failedPages);
-      clearResumeState(docId);
-
-      const failedNote = failedPages.length ? ` (пропущено: ${failedPages.length})` : '';
-      sendDone(`Готово: ${totalPages - pFrom + 1 - failedPages.length} стр.${failedNote}`,
-        { failedCount: failedPages.length });
-
-      saveHistory({ unit: docId, title: titleRaw || `Документ ${docId}`,
-        pages: totalPages - pFrom + 1 - failedPages.length,
-        timestamp: Date.now(), url: location.href, format: 'jpg' });
-
-    } else {
-      sendStatus('ЦГА Москвы: сбор изображений со страницы…');
-      const pageImgs = collectCgamosPageImageUrls();
-
-      if (!pageImgs.length) {
-        sendDone('ЦГА: изображения не найдены. Откройте страницу просмотра документа.');
-        return;
-      }
-
-      const from  = Math.max(1, overrideFrom ?? 1) - 1;
-      const to    = Math.min(pageImgs.length, overrideTo ?? pageImgs.length) - 1;
-      const total = to - from + 1;
-      const padWidth = String(pageImgs.length).length || 3;
-      const failedPages = [];
-
-      if (cfg.createFolders) {
-        downloadMetadata(folderName, docId, total, titleRaw, null).catch(() => {});
-      }
-
-      for (let i = from; i <= to; i++) {
-        await waitIfPaused();
-        const pageNum = i + 1;
-        sendProgress(i - from + 1, total);
-        sendStatus(`ЦГА Москвы: скачивание стр. ${pageNum} / ${pageImgs.length}`);
-
-        const filename = cfg.createFolders
-          ? `${folderName}/${pad(pageNum, padWidth)}.jpg`
-          : `cgamos_${docId}_p${pad(pageNum, padWidth)}.jpg`;
-
-        const success = await downloadWithSemaphore(pageImgs[i].url, filename);
-        if (!success) {
-          failedPages.push(pageNum);
-          if (cfg.adaptiveSpeed) throttle.onRateLimit(0);
-        } else {
-          throttle.onSuccess();
-        }
-        await sleep(throttle.delay);
-      }
-
-      if (cfg.createFolders && failedPages.length > 0) downloadErrorLog(folderName, failedPages);
-
-      const failedNote = failedPages.length ? ` (пропущено: ${failedPages.length})` : '';
-      sendDone(`Готово: ${total - failedPages.length} стр.${failedNote}`, { failedCount: failedPages.length });
-
-      saveHistory({ unit: docId, title: titleRaw || `Документ ${docId}`,
-        pages: total - failedPages.length, timestamp: Date.now(), url: location.href, format: 'jpg' });
+    if (!pageImgs.length) {
+      sendDone('ЦГА: изображения не найдены. Откройте страницу просмотра документа.');
+      return;
     }
+
+    const from  = Math.max(1, overrideFrom ?? 1) - 1;
+    const to    = Math.min(pageImgs.length, overrideTo ?? pageImgs.length) - 1;
+    const total = to - from + 1;
+    const padWidth = String(pageImgs.length).length || 3;
+    const failedPages = [];
+
+    if (cfg.createFolders) {
+      downloadMetadata(folderName, docId, total, titleRaw, null).catch(() => {});
+    }
+
+    for (let i = from; i <= to; i++) {
+      await waitIfPaused();
+      const pageNum = i + 1;
+      sendProgress(i - from + 1, total);
+      sendStatus(`ЦГА Москвы: скачивание стр. ${pageNum} / ${pageImgs.length}`);
+
+      const filename = cfg.createFolders
+        ? `${folderName}/${pad(pageNum, padWidth)}.jpg`
+        : `cgamos_${docId}_p${pad(pageNum, padWidth)}.jpg`;
+
+      const success = await downloadWithSemaphore(pageImgs[i].url, filename);
+      if (!success) {
+        failedPages.push(pageNum);
+        if (cfg.adaptiveSpeed) throttle.onRateLimit(0);
+      } else {
+        throttle.onSuccess();
+      }
+      await sleep(throttle.delay);
+    }
+
+    if (cfg.createFolders && failedPages.length > 0) downloadErrorLog(folderName, failedPages);
+
+    const failedNote = failedPages.length ? ` (пропущено: ${failedPages.length})` : '';
+    sendDone(`Готово: ${total - failedPages.length} стр.${failedNote}`, { failedCount: failedPages.length });
+
+    saveHistory({ unit: docId, title: titleRaw || `Документ ${docId}`,
+      pages: total - failedPages.length, timestamp: Date.now(), url: location.href, format: 'jpg' });
 
   } catch (e) {
     if (e.message === 'stopped') sendDone('Остановлено');
@@ -3763,6 +2847,14 @@ async function downloadCurrent() {
   if (!adapter) { sendStatus('Не архивная страница'); return; }
 
   setIcon('active');
+
+  const site = getSiteAdapter(adapter.type);
+  if (site) {
+    try { await site.downloadCurrent(adapter, cfg); }
+    catch (e) { console.error('[RAD] downloadCurrent:', e); sendStatus('Ошибка: ' + e.message); }
+    setTimeout(() => setIcon('inactive'), 1200);
+    return;
+  }
 
   if (adapter.type === 'vrr') {
     const offset   = getVrrCurrentOffset(adapter.unitId);
@@ -3785,31 +2877,6 @@ async function downloadCurrent() {
       if (!dataUrl || dataUrl.length < 5000) { sendStatus('VRR: страница ещё не загружена'); return; }
       chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: dataUrl, filename });
       sendStatus(`Скачана стр. ${pageNum} (canvas)`);
-    }
-
-  } else if (adapter.type === 'arsvo') {
-    const p        = getArsvoCurrentPage();
-    const titleRaw = getTitleFromPage();
-    const folder   = `${sanitizeForFilename(titleRaw)}_unit_${adapter.unitId}`;
-    const filename = cfg.createFolders
-      ? `${folder}/${pad(p, 3)}.jpg`
-      : `unit_${adapter.unitId}_p${pad(p, 3)}.jpg`;
-    chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: arsvoImageUrl(adapter.guid, p - 1), filename });
-    sendStatus(`Скачана стр. ${p}`);
-
-  } else if (adapter.type === 'yandex') {
-    const curPage  = getYandexArchiveCurrentPage();
-    const titleRaw = getTitleFromPage();
-    const folder   = `${sanitizeForFilename(titleRaw)}_${adapter.unitId}`;
-    const filename = cfg.createFolders
-      ? `${folder}/${pad(curPage, 3)}.jpg`
-      : `ya_${adapter.unitId}_p${pad(curPage, 3)}.jpg`;
-    const domResult = extractBestImageFromLiveDom();
-    if (domResult && domResult.url) {
-      chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: domResult.url, filename });
-      sendStatus(`Яндекс Архив: скачана стр. ${curPage}${domResult.isCanvas ? ' (canvas)' : ''}`);
-    } else {
-      sendStatus('Яндекс Архив: изображение не найдено. Дождитесь полной загрузки скана.');
     }
 
   } else if (adapter.type === 'cgamos-spa') {
@@ -3836,16 +2903,6 @@ async function downloadCurrent() {
       : `kaisa_${adapter.unitId}_p${pad(curPage, 3)}.jpg`;
     chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: kaisaAbsUrl(img), filename });
     sendStatus(`КАИСА: скачана стр. ${curPage}`);
-
-  } else if (adapter.type === 'cgamos-arsvo') {
-    const p        = getCgamosCurrentPage();
-    const titleRaw = getTitleFromPage();
-    const folder   = `${sanitizeForFilename(titleRaw)}_${adapter.unitId}`;
-    const filename = cfg.createFolders
-      ? `${folder}/${pad(p, 3)}.jpg`
-      : `cgamos_${adapter.unitId}_p${pad(p, 3)}.jpg`;
-    chrome.runtime.sendMessage({ type: 'DOWNLOAD', url: arsvoImageUrl(adapter.guid, p - 1), filename });
-    sendStatus(`ЦГА Москвы: скачана стр. ${p}`);
 
   } else if (adapter.type === 'cgamos-dom') {
     const pageImgs = collectCgamosPageImageUrls();
@@ -3884,13 +2941,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const adapter = getAdapterInfo();
       if (!adapter) { sendDone('Не архивная страница'); break; }
       const from = msg.fromPage ?? null, to = msg.toPage ?? null;
-      if      (adapter.type === 'vrr')         downloadAllVRR(from, to);
-      else if (adapter.type === 'arsvo')        downloadAllARSVO(from, to);
-      else if (adapter.type === 'yandex')       downloadAllYandex(from, to);
+      const site = getSiteAdapter(adapter.type);
+      if      (site)                           site.downloadAll(from, to);
+      else if (adapter.type === 'vrr')         downloadAllVRR(from, to);
       else if (adapter.type === 'kaisa')        downloadAllKaisa(from, to);
       else if (adapter.type === 'cgamos-spa')   downloadAllCgamosSpa(from, to);
-      else if (adapter.type === 'cgamos-arsvo' ||
-               adapter.type === 'cgamos-dom')   downloadAllCgamos(from, to);
+      else if (adapter.type === 'cgamos-dom')   downloadAllCgamos(from, to);
       else                                       downloadAll(from, to);
       break;
     }
@@ -3902,28 +2958,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const adapter = getAdapterInfo();
       if (!adapter) { sendDone('Не архивная страница'); break; }
       const from = msg.fromPage ?? null, to = msg.toPage ?? null;
-      if      (adapter.type === 'vrr')         generatePDFVRR(from, to);
-      else if (adapter.type === 'arsvo')        generatePDFARSVO(from, to);
-      else if (adapter.type === 'yandex')       generatePDFYandex(from, to);
+      const site = getSiteAdapter(adapter.type);
+      if      (site)                           site.generatePDF(from, to);
+      else if (adapter.type === 'vrr')         generatePDFVRR(from, to);
       else if (adapter.type === 'kaisa')        generatePDFKaisa(from, to);
       else if (adapter.type === 'cgamos-spa')   generatePDFCgamosSpa(from, to);
-      else if (adapter.type === 'cgamos-arsvo') {
-        isRunning = true; isPaused = false; isStopped = false;
-        throttle.configure(
-          (settingsCache?.delayMs ?? DEFAULTS.delayMs),
-          (settingsCache?.adaptiveSpeed ?? false)
-        );
-        throttle.reset(); setIcon('active');
-        generatePDFCgamosArsvo(adapter.guid, adapter.unitId, from, to)
-          .catch(e => {
-            if (e.message !== 'stopped') sendDone('PDF: ошибка — ' + e.message);
-          })
-          .finally(() => {
-            isRunning = false; isPaused = false; isStopped = false;
-            setIcon('inactive');
-          });
-      }
-      else if (adapter.type === 'cgamos-dom')   generatePDFYandex(from, to);
+      else if (adapter.type === 'cgamos-dom')   generatePDFCgamosDom(from, to);
       else                                        generatePDF(from, to);
       break;
     }
@@ -3950,7 +2990,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const curPage  = detectCurrentPage();
 
       let previewUrl = null;
-      if (adapter?.type === 'vrr') {
+      const site = getSiteAdapter(adapter?.type);
+      if (site) {
+        try { previewUrl = site.getPreview?.(adapter) || null; } catch { previewUrl = null; }
+      } else if (adapter?.type === 'vrr') {
         const offs = getVrrPageOffsets(unit);
         const cv = getVrrCanvas();
         if (cv) {
@@ -3960,22 +3003,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           } catch { /* tainted canvas — fallback */ }
         }
         if (!previewUrl && offs.length > 0) previewUrl = vrrThumbUrl(unit, offs[0]);
-      } else if (adapter?.type === 'arsvo') {
-        if (adapter.guid) previewUrl = arsvoImageUrl(adapter.guid, curPage - 1);
       } else if (adapter?.type === 'yar' && cachedArchNum) {
         previewUrl = imageUrl(unit, cachedArchNum, curPage);
       } else if (adapter?.type === 'cgamos-spa') {
         const dataUrl = extractCgamosRenderedImage();
         if (dataUrl && dataUrl.length > 5000) previewUrl = dataUrl;
-      } else if (adapter?.type === 'cgamos-arsvo' && adapter.guid) {
-        previewUrl = arsvoImageUrl(adapter.guid, curPage - 1);
       } else if (adapter?.type === 'kaisa') {
         const imgs = getKaisaImageUrls();
         const raw  = imgs[getKaisaCurrentPage() - 1] || imgs[0];
         if (raw) previewUrl = kaisaAbsUrl(raw);
-      } else if (adapter?.type === 'yandex') {
-        const domResult = extractBestImageFromLiveDom();
-        if (domResult?.url) previewUrl = domResult.url;
       }
 
       const respond = rs => sendResponse({
@@ -4030,4 +3066,4 @@ ensureSettings().then(async () => {
   }
 });
 
-log('content-script loaded — Regional Archive Downloader v3.0.1');
+log('content-script loaded — Regional Archive Downloader v3.1.0');

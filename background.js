@@ -1,3 +1,5 @@
+importScripts('background-sites.js');
+
 const ICONS_ACTIVE = {
   '16':  'icons/icon16.png',
   '32':  'icons/icon32.png',
