@@ -73,7 +73,7 @@
 | Государственный архив Архангельской области | [archives.dvinaland.ru](https://archives.dvinaland.ru) | нет данных |
 | Государственный архив Ивановской области | [af.ivarh.ru](https://af.ivarh.ru) | нет данных |
 | Государственный архив Калужской области | [archive.admoblkaluga.ru](https://archive.admoblkaluga.ru) | нет данных |
-| Архив Ленинградской области | [archiveslo.ru](https://archiveslo.ru) | нет данных |
+| Архив Ленинградской области | [archiveslo.ru](https://archiveslo.ru) | работает |
 | Архив Новосибирской области | [gisarchive.nso.ru](https://gisarchive.nso.ru) | нет данных |
 | Государственный архив Омской области | [lk.iaoo.ru](https://lk.iaoo.ru) | работает |
 | Коми-Пермяцкий окружной государственный архив | [komi-permarchiv.ru](https://www.komi-permarchiv.ru) | нет данных |
